@@ -1,0 +1,6 @@
+{
+  "name": "FreelanceFlow",
+  "description": "Aplikasi manajemen keuangan cerdas untuk freelancer dengan Smart Hybrid Budgeting, indikator Runway, manajemen kantong, dan analitik pendapatan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
