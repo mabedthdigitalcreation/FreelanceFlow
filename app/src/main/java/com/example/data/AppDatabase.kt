@@ -6,8 +6,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [PocketEntity::class, TransactionEntity::class],
-    version = 1,
+    entities = [
+        PocketEntity::class,
+        TransactionEntity::class,
+        TransactionAllocationEntity::class,
+        AppSettingsEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,7 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "freelanceflow_db"
+                    "freelanceflow_sql.db"
                 )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

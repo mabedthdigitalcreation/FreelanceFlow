@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,12 +24,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,19 +67,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
 import com.example.data.PocketEntity
 import com.example.data.PocketType
 import com.example.ui.FreelanceFlowUiState
 import com.example.ui.components.AvailablePocketIcons
+import com.example.ui.components.BarSegment
+import com.example.ui.components.ConfirmDeleteFixedBillDialog
 import com.example.ui.components.FintechCard
+import com.example.ui.components.FixedBillEditorDialog
 import com.example.ui.components.PocketIconBadge
 import com.example.ui.components.RupiahAmountField
+import com.example.ui.components.StackedAllocationBar
 import com.example.ui.components.StatusPill
+import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.pocketIconVector
 import com.example.ui.theme.AvailablePocketColors
 import com.example.ui.theme.Coral600
@@ -93,6 +109,9 @@ fun SettingsScreen(
     onSaveBudgetSettings: (List<PocketEntity>, Boolean) -> Unit,
     onAddCustomPocket: (String, PocketType, Long, Int, String, Long) -> Unit,
     onDeleteCustomPocket: (PocketEntity) -> Unit,
+    onAddFixedBill: (String, Long, String, Long) -> Unit,
+    onUpdateFixedBill: (PocketEntity, String, Long, String, Long) -> Unit,
+    onDeleteFixedBill: (PocketEntity) -> Unit,
     onExportJson: () -> Unit,
     onExportCsv: () -> Unit,
     onResetAllData: () -> Unit,
@@ -110,8 +129,8 @@ fun SettingsScreen(
         stage2Pockets.firstOrNull { it.pocketType() == PocketType.AUTO_REMAINDER }
     }
 
-    var autoRemainder by remember(state.userPrefs.autoRemainderForReward) {
-        mutableStateOf(state.userPrefs.autoRemainderForReward)
+    var autoRemainder by remember(state.autoRemainderForReward) {
+        mutableStateOf(state.autoRemainderForReward)
     }
 
     val targetDigitsMap = remember { mutableStateMapOf<String, String>() }
@@ -127,9 +146,11 @@ fun SettingsScreen(
     }
 
     var showAddPocketDialog by remember { mutableStateOf(openAddPocketInitially) }
+    var showAddFixedBillDialog by remember { mutableStateOf(false) }
+    var editingFixedBill by remember { mutableStateOf<PocketEntity?>(null) }
+    var deletingFixedBill by remember { mutableStateOf<PocketEntity?>(null) }
     var showResetDialog by remember { mutableStateOf(false) }
 
-    // Effective percentage calculation
     val otherStage2Sum = stage2Pockets
         .filter { !autoRemainder || it.id != remainderPocket?.id }
         .sumOf { percentMap[it.id] ?: it.percentage }
@@ -167,40 +188,131 @@ fun SettingsScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Theme Mode
+            // Visual Theme Picker
             item {
                 FintechCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = "Tema Tampilan",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(
-                                ThemeMode.SYSTEM to "Sistem",
-                                ThemeMode.LIGHT to "Terang",
-                                ThemeMode.DARK to "Gelap"
-                            ).forEach { (mode, label) ->
-                                FilterChip(
-                                    selected = state.userPrefs.themeMode == mode,
-                                    onClick = { onSetThemeMode(mode) },
-                                    label = { Text(label) },
-                                    modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}")
-                                )
-                            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ThemeModeCard(
+                                label = "Sistem",
+                                icon = Icons.Outlined.BrightnessAuto,
+                                selected = state.themeMode == ThemeMode.SYSTEM,
+                                onClick = { onSetThemeMode(ThemeMode.SYSTEM) },
+                                testTagName = "theme_chip_system",
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemeModeCard(
+                                label = "Terang",
+                                icon = Icons.Outlined.LightMode,
+                                selected = state.themeMode == ThemeMode.LIGHT,
+                                onClick = { onSetThemeMode(ThemeMode.LIGHT) },
+                                testTagName = "theme_chip_light",
+                                modifier = Modifier.weight(1f)
+                            )
+                            ThemeModeCard(
+                                label = "Gelap",
+                                icon = Icons.Outlined.DarkMode,
+                                selected = state.themeMode == ThemeMode.DARK,
+                                onClick = { onSetThemeMode(ThemeMode.DARK) },
+                                testTagName = "theme_chip_dark",
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
             }
 
-            // Stage 1: Fixed Bill Targets
+            // Live SQL Database Status Card
             item {
+                FintechCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    accentGlow = Emerald500
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Emerald500.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Storage,
+                                        contentDescription = null,
+                                        tint = Emerald500,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Database SQL Relasional",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "SQLite (Room) • 4 Tabel Aktif",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            StatusPill(
+                                text = "Tersimpan",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = Emerald500
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SqlMetricTile("Kantong", state.sqlStats.pocketCount.toString(), Modifier.weight(1f))
+                            SqlMetricTile("Transaksi", state.sqlStats.transactionCount.toString(), Modifier.weight(1f))
+                            SqlMetricTile("Alokasi", state.sqlStats.allocationCount.toString(), Modifier.weight(1f))
+                            SqlMetricTile("Prefs", state.sqlStats.settingsCount.toString(), Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Stage 1: Fixed Bill Targets — Full CRUD (Tambah, Ubah, Hapus, & Pengaturan Biaya)
+            item {
+                val totalMonthlyBills = fixedPockets.sumOf { p ->
+                    parseRupiahDigits(targetDigitsMap[p.id] ?: "").takeIf { it > 0L } ?: p.monthlyTarget
+                }
                 FintechCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(18.dp),
@@ -213,22 +325,45 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Tagihan Tetap Bulanan (Tahap 1)",
-                                    style = MaterialTheme.typography.titleMedium
+                                    text = "Tagihan Wajib (Tahap 1)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Diprioritaskan terisi dulu setiap bulan",
+                                    text = "Total wajib/bln: ${formatRupiah(totalMonthlyBills)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(
-                                onClick = { showAddPocketDialog = true },
-                                modifier = Modifier.testTag("settings_add_pocket_btn")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            FilledTonalButton(
+                                onClick = { showAddFixedBillDialog = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("settings_add_fixed_bill_btn")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Tambah")
+                                Text("Tagihan", maxLines = 1)
+                            }
+                        }
+
+                        if (fixedPockets.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Belum ada Tagihan Wajib aktif. Ketuk + Tagihan untuk menambahkan BPJS, Internet, Listrik, atau biaya tetap bulanan lainnya.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
                             }
                         }
 
@@ -248,31 +383,63 @@ fun SettingsScreen(
                                     Text(
                                         text = pocket.name,
                                         style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (!pocket.isDefault) {
-                                        IconButton(onClick = { onDeleteCustomPocket(pocket) }) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Hapus ${pocket.name}",
-                                                tint = Coral600
-                                            )
-                                        }
+                                    IconButton(
+                                        onClick = { editingFixedBill = pocket },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("settings_edit_bill_${pocket.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Ubah ${pocket.name}",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { deletingFixedBill = pocket },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("settings_delete_bill_${pocket.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Hapus ${pocket.name}",
+                                            tint = Coral600,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                                 RupiahAmountField(
                                     rawDigits = targetDigitsMap[pocket.id] ?: "",
                                     onDigitsChange = { targetDigitsMap[pocket.id] = it },
-                                    label = "Target Bulanan ${pocket.name}",
+                                    label = "Biaya Bulanan ${pocket.name}",
                                     testTagName = "fixed_target_${pocket.id}"
                                 )
                             }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        TextButton(
+                            onClick = { showAddPocketDialog = true },
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .testTag("settings_add_pocket_btn")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Tambah Kantong Persentase Kustom", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
 
-            // Stage 2: Percentage Sliders
+            // Stage 2: Percentage Sliders + Live Stacked Preview Bar
             item {
                 FintechCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -287,7 +454,8 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Persentase Alokasi (Tahap 2)",
-                                    style = MaterialTheme.typography.titleMedium
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = "Total seluruh kantong harus tepat 100%",
@@ -306,6 +474,17 @@ fun SettingsScreen(
                             )
                         }
 
+                        // Live visual stacked proportion bar
+                        val previewSegments = stage2Pockets.map { p ->
+                            val pct = if (autoRemainder && p.id == remainderPocket?.id) {
+                                computedRemainderPct
+                            } else {
+                                percentMap[p.id] ?: p.percentage
+                            }
+                            BarSegment(colorHex = p.colorHex, weight = pct.toFloat())
+                        }
+                        StackedAllocationBar(segments = previewSegments, height = 10.dp)
+
                         if (remainderPocket != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -315,7 +494,8 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Self-Reward ambil sisa otomatis",
-                                        style = MaterialTheme.typography.titleSmall
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
                                         text = "100% dikurangi persentase kantong lain",
@@ -360,7 +540,8 @@ fun SettingsScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = pocket.name,
-                                            style = MaterialTheme.typography.titleSmall
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                         if (isAutoControlled) {
                                             Text(
@@ -407,12 +588,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = Coral600,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Coral600, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = if (totalPercentage > 100) {
                                         "Total melebihi 100% (kurangi ${totalPercentage - 100}%)."
@@ -428,12 +604,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = Emerald500,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = "Komposisi alokasi valid (100%).",
                                     style = MaterialTheme.typography.bodySmall,
@@ -442,7 +613,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        Button(
+                        Tactile3DButton(
                             onClick = {
                                 val updated = state.pockets.map { p ->
                                     val newTarget = parseRupiahDigits(targetDigitsMap[p.id] ?: "")
@@ -459,22 +630,38 @@ fun SettingsScreen(
                                 }
                                 onSaveBudgetSettings(updated, autoRemainder)
                             },
+                            containerColor = Emerald500,
+                            contentColor = Color(0xFF022C22),
                             enabled = isPercentageValid,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("save_settings_button")
+                            depth = 5.dp,
+                            cornerRadius = 18.dp,
+                            testTagName = "save_settings_button",
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Simpan Pengaturan Anggaran", fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.padding(vertical = 15.dp, horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Save,
+                                    contentDescription = null,
+                                    tint = if (isPercentageValid) Color(0xFF022C22) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    "Simpan Pengaturan ke SQL",
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPercentageValid) Color(0xFF022C22) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Backup & Export + Reset Data
+            // Backup & Reset Data
             item {
                 FintechCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -483,10 +670,11 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = "Backup & Manajemen Data",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Semua data tersimpan lokal otomatis di perangkat. Ekspor kapan saja untuk arsip.",
+                            text = "Seluruh data tersimpan otomatis di database SQL perangkat. Ekspor kapan saja atau reset untuk memulai dari nol.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -497,21 +685,23 @@ fun SettingsScreen(
                         ) {
                             FilledTonalButton(
                                 onClick = onExportJson,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Export JSON")
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Export JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = onExportCsv,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Export CSV")
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Export CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -519,7 +709,7 @@ fun SettingsScreen(
 
                         OutlinedButton(
                             onClick = { showResetDialog = true },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Coral600),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -545,12 +735,45 @@ fun SettingsScreen(
         )
     }
 
+    if (showAddFixedBillDialog) {
+        FixedBillEditorDialog(
+            existingPocket = null,
+            onDismiss = { showAddFixedBillDialog = false },
+            onConfirm = { name, target, iconKey, colorHex ->
+                onAddFixedBill(name, target, iconKey, colorHex)
+                showAddFixedBillDialog = false
+            }
+        )
+    }
+
+    editingFixedBill?.let { bill ->
+        FixedBillEditorDialog(
+            existingPocket = bill,
+            onDismiss = { editingFixedBill = null },
+            onConfirm = { name, target, iconKey, colorHex ->
+                onUpdateFixedBill(bill, name, target, iconKey, colorHex)
+                editingFixedBill = null
+            }
+        )
+    }
+
+    deletingFixedBill?.let { bill ->
+        ConfirmDeleteFixedBillDialog(
+            pocket = bill,
+            onDismiss = { deletingFixedBill = null },
+            onConfirmDelete = {
+                onDeleteFixedBill(bill)
+                deletingFixedBill = null
+            }
+        )
+    }
+
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text("Reset Semua Data?") },
             text = {
-                Text("Semua data dummy, riwayat transaksi, kantong kustom, dan seluruh saldo kantong akan dihapus dan dikembalikan ke Rp0 dengan pengaturan default.")
+                Text("Semua data dummy, riwayat transaksi, kantong kustom, dan seluruh saldo kantong akan dihapus permanen dari database SQL menjadi Rp0 dengan pengaturan default.")
             },
             confirmButton = {
                 Button(
@@ -577,6 +800,80 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun ThemeModeCard(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTagName: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTagName)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun SqlMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun AddCustomPocketDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, PocketType, Long, Int, String, Long) -> Unit
@@ -592,7 +889,12 @@ private fun AddCustomPocketDialog(
         onDismissRequest = onDismiss,
         title = { Text("Tambah Kantong Kustom") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },

@@ -1,13 +1,15 @@
 <resources>
     <string name="app_name">FreelanceFlow</string>
-    <string name="nav_dashboard">Dashboard</string>
-    <string name="nav_income">Input Income</string>
+    <string name="nav_dashboard">Beranda</string>
+    <string name="nav_income">Income</string>
     <string name="nav_pockets">Kantong</string>
-    <string name="nav_history">Riwayat</string>
+    <string name="nav_invest">Invest</string>
+    <string name="nav_history">Analitik</string>
     <string name="settings_title">Pengaturan</string>
     <string name="cd_settings">Buka Pengaturan</string>
     <string name="cd_toggle_theme">Ubah Tema</string>
     <string name="cd_back">Kembali</string>
     <string name="cd_toggle_visibility">Tampilkan atau sembunyikan saldo</string>
     <string name="cd_hero_bg">Latar kartu saldo FreelanceFlow</string>
+    <string name="cd_refresh_market">Perbarui harga pasar emas dan saham</string>
 </resources>

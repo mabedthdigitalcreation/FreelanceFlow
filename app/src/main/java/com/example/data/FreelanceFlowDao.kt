@@ -11,17 +11,15 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface FreelanceFlowDao {
 
-    @Query("SELECT * FROM pockets ORDER BY sortOrder ASC")
+    // --- POCKETS SQL ---
+    @Query("SELECT * FROM pockets ORDER BY sort_order ASC")
     fun observePockets(): Flow<List<PocketEntity>>
 
-    @Query("SELECT * FROM pockets ORDER BY sortOrder ASC")
+    @Query("SELECT * FROM pockets ORDER BY sort_order ASC")
     suspend fun getPocketsSnapshot(): List<PocketEntity>
 
     @Query("SELECT COUNT(*) FROM pockets")
     suspend fun countPockets(): Int
-
-    @Query("SELECT * FROM pockets WHERE id = :id LIMIT 1")
-    suspend fun getPocketById(id: String): PocketEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPockets(pockets: List<PocketEntity>)
@@ -30,25 +28,35 @@ interface FreelanceFlowDao {
     suspend fun insertPocket(pocket: PocketEntity)
 
     @Update
-    suspend fun updatePocket(pocket: PocketEntity)
+    suspend fun updatePockets(pockets: List<PocketEntity>)
 
     @Update
-    suspend fun updatePockets(pockets: List<PocketEntity>)
+    suspend fun updatePocket(pocket: PocketEntity)
 
     @Query("UPDATE pockets SET balance = balance + :delta WHERE id = :pocketId")
     suspend fun adjustPocketBalance(pocketId: String, delta: Long)
 
-    @Query("DELETE FROM pockets WHERE id = :pocketId AND isDefault = 0")
+    @Query("DELETE FROM pockets WHERE id = :pocketId AND is_default = 0")
     suspend fun deleteCustomPocket(pocketId: String)
+
+    @Query("DELETE FROM pockets WHERE id = :pocketId AND type = 'FIXED_BILL'")
+    suspend fun deleteFixedBillPocket(pocketId: String)
 
     @Query("DELETE FROM pockets")
     suspend fun deleteAllPockets()
 
-    @Query("SELECT * FROM transactions ORDER BY dateMillis DESC")
-    fun observeTransactions(): Flow<List<TransactionEntity>>
+    // --- TRANSACTIONS & RELATIONAL ALLOCATIONS SQL ---
+    @Transaction
+    @Query("SELECT * FROM transactions ORDER BY date_millis DESC")
+    fun observeTransactionsWithAllocations(): Flow<List<TransactionWithAllocations>>
 
-    @Query("SELECT * FROM transactions ORDER BY dateMillis DESC")
-    suspend fun getTransactionsSnapshot(): List<TransactionEntity>
+    @Transaction
+    @Query("SELECT * FROM transactions ORDER BY date_millis DESC")
+    suspend fun getTransactionsWithAllocationsSnapshot(): List<TransactionWithAllocations>
+
+    @Transaction
+    @Query("SELECT * FROM transactions WHERE id = :transactionId LIMIT 1")
+    suspend fun getTransactionWithAllocationsById(transactionId: String): TransactionWithAllocations?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(transaction: TransactionEntity)
@@ -56,18 +64,41 @@ interface FreelanceFlowDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransactions(transactions: List<TransactionEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllocations(allocations: List<TransactionAllocationEntity>)
+
     @Query("DELETE FROM transactions WHERE id = :transactionId")
     suspend fun deleteTransactionById(transactionId: String)
 
     @Query("DELETE FROM transactions")
     suspend fun deleteAllTransactions()
 
+    @Query("DELETE FROM transaction_allocations")
+    suspend fun deleteAllAllocations()
+
+    @Query("SELECT COUNT(*) FROM transaction_allocations")
+    fun observeAllocationCount(): Flow<Int>
+
+    // --- APP SETTINGS SQL ---
+    @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
+    fun observeSettings(): Flow<AppSettingsEntity?>
+
+    @Query("SELECT * FROM app_settings WHERE id = 1 LIMIT 1")
+    suspend fun getSettingsSnapshot(): AppSettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSettings(settings: AppSettingsEntity)
+
+    // --- ATOMIC SQL TRANSACTIONS ---
     @Transaction
     suspend fun recordIncomeAndAllocate(
         transaction: TransactionEntity,
-        allocations: List<AllocationRecord>
+        allocations: List<TransactionAllocationEntity>
     ) {
         insertTransaction(transaction)
+        if (allocations.isNotEmpty()) {
+            insertAllocations(allocations)
+        }
         allocations.forEach { alloc ->
             if (alloc.amount != 0L) {
                 adjustPocketBalance(alloc.pocketId, alloc.amount)
@@ -98,13 +129,44 @@ interface FreelanceFlowDao {
     }
 
     @Transaction
+    suspend fun deleteTransactionAndRollbackBalances(transactionId: String) {
+        val existing = getTransactionWithAllocationsById(transactionId) ?: return
+        val tx = existing.transaction
+        when (tx.transactionType()) {
+            TransactionType.INCOME -> {
+                existing.allocations.forEach { alloc ->
+                    if (alloc.amount != 0L) {
+                        adjustPocketBalance(alloc.pocketId, -alloc.amount)
+                    }
+                }
+            }
+            TransactionType.EXPENSE -> {
+                tx.pocketId?.let { adjustPocketBalance(it, tx.amount) }
+            }
+            TransactionType.TRANSFER -> {
+                tx.pocketId?.let { adjustPocketBalance(it, tx.amount) }
+                tx.targetPocketId?.let { adjustPocketBalance(it, -tx.amount) }
+            }
+        }
+        // Foreign key ON DELETE CASCADE automatically removes child transaction_allocations rows
+        deleteTransactionById(transactionId)
+    }
+
+    @Transaction
     suspend fun replaceAllData(
         pockets: List<PocketEntity>,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionEntity>,
+        allocations: List<TransactionAllocationEntity>
     ) {
+        deleteAllAllocations()
         deleteAllTransactions()
         deleteAllPockets()
         insertPockets(pockets)
-        insertTransactions(transactions)
+        if (transactions.isNotEmpty()) {
+            insertTransactions(transactions)
+        }
+        if (allocations.isNotEmpty()) {
+            insertAllocations(allocations)
+        }
     }
 }

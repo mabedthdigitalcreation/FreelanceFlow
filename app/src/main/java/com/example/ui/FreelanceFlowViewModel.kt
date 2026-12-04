@@ -4,14 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AllocationRecord
+import com.example.data.AppSettingsEntity
 import com.example.data.FreelanceFlowRepository
 import com.example.data.PaymentStatus
 import com.example.data.PocketEntity
 import com.example.data.PocketType
-import com.example.data.TransactionEntity
+import com.example.data.SqlDatabaseStats
 import com.example.data.TransactionType
-import com.example.data.UserPreferencesRepository
-import com.example.data.UserPrefs
+import com.example.data.TransactionWithAllocations
 import com.example.domain.AllocationPreviewResult
 import com.example.domain.BudgetingEngine
 import com.example.domain.FixedBillStatus
@@ -41,13 +41,16 @@ data class MonthlyBarPoint(
 data class FreelanceFlowUiState(
     val isLoading: Boolean = true,
     val pockets: List<PocketEntity> = emptyList(),
-    val transactions: List<TransactionEntity> = emptyList(),
-    val userPrefs: UserPrefs = UserPrefs(),
+    val transactions: List<TransactionWithAllocations> = emptyList(),
+    val settings: AppSettingsEntity = AppSettingsEntity(),
+    val sqlStats: SqlDatabaseStats = SqlDatabaseStats(),
     val currentMonthKey: String = currentYearMonth(),
     val currentMonthDisplay: String = formatMonthFull(currentYearMonth()),
     val totalBalance: Long = 0L,
     val incomeThisMonth: Long = 0L,
     val expenseThisMonth: Long = 0L,
+    val averageMonthlyIncome: Long = 0L,
+    val savingsRatePercent: Int = 0,
     val fixedBillStatuses: List<FixedBillStatus> = emptyList(),
     val runwayInfo: RunwayInfo = RunwayInfo(
         months = 0.0,
@@ -57,11 +60,14 @@ data class FreelanceFlowUiState(
         health = RunwayHealth.CRITICAL
     ),
     val monthlyIncomeTrend: List<MonthlyBarPoint> = emptyList()
-)
+) {
+    val themeMode: ThemeMode get() = settings.themeModeEnum()
+    val hideBalance: Boolean get() = settings.hideBalance
+    val autoRemainderForReward: Boolean get() = settings.autoRemainderForReward
+}
 
 class FreelanceFlowViewModel(
-    private val repository: FreelanceFlowRepository,
-    private val prefsRepository: UserPreferencesRepository
+    private val repository: FreelanceFlowRepository
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -70,24 +76,26 @@ class FreelanceFlowViewModel(
     val uiState: StateFlow<FreelanceFlowUiState> = combine(
         repository.pockets,
         repository.transactions,
-        prefsRepository.userPrefs
-    ) { pockets, transactions, prefs ->
+        repository.settings,
+        repository.allocationCount
+    ) { pockets, transactions, settings, allocCount ->
         val ym = currentYearMonth()
         val totalBalance = pockets.sumOf { it.balance }
         val incomeThisMonth = transactions
-            .filter { it.yearMonth == ym && it.transactionType() == TransactionType.INCOME }
-            .sumOf { it.amount }
+            .filter { it.transaction.yearMonth == ym && it.transaction.transactionType() == TransactionType.INCOME }
+            .sumOf { it.transaction.amount }
         val expenseThisMonth = transactions
-            .filter { it.yearMonth == ym && it.transactionType() == TransactionType.EXPENSE }
-            .sumOf { it.amount }
+            .filter { it.transaction.yearMonth == ym && it.transaction.transactionType() == TransactionType.EXPENSE }
+            .sumOf { it.transaction.amount }
+
         val fixedStatuses = BudgetingEngine.buildFixedBillStatuses(pockets, transactions, ym)
         val runway = BudgetingEngine.calculateRunway(pockets, transactions)
 
         val months6 = lastNYearMonths(6)
         val incomeByMonth = transactions
-            .filter { it.transactionType() == TransactionType.INCOME }
-            .groupBy { it.yearMonth }
-            .mapValues { (_, list) -> list.sumOf { it.amount } }
+            .filter { it.transaction.transactionType() == TransactionType.INCOME }
+            .groupBy { it.transaction.yearMonth }
+            .mapValues { (_, list) -> list.sumOf { it.transaction.amount } }
         val trend = months6.map { m ->
             MonthlyBarPoint(
                 yearMonth = m,
@@ -96,16 +104,36 @@ class FreelanceFlowViewModel(
             )
         }
 
+        val activeIncomeMonths = incomeByMonth.values.filter { it > 0L }
+        val avgIncome = if (activeIncomeMonths.isNotEmpty()) {
+            activeIncomeMonths.sum() / activeIncomeMonths.size
+        } else 0L
+
+        val emergencyAndSavingsBalance = pockets
+            .filter { it.id == BudgetingEngine.POCKET_EMERGENCY || it.id == BudgetingEngine.POCKET_SAVINGS }
+            .sumOf { it.balance.coerceAtLeast(0L) }
+        val savingsRate = if (totalBalance > 0L) {
+            ((emergencyAndSavingsBalance * 100L) / totalBalance).toInt().coerceIn(0, 100)
+        } else 0
+
         FreelanceFlowUiState(
             isLoading = false,
             pockets = pockets,
             transactions = transactions,
-            userPrefs = prefs,
+            settings = settings,
+            sqlStats = SqlDatabaseStats(
+                pocketCount = pockets.size,
+                transactionCount = transactions.size,
+                allocationCount = allocCount,
+                settingsCount = 1
+            ),
             currentMonthKey = ym,
             currentMonthDisplay = formatMonthFull(ym),
             totalBalance = totalBalance,
             incomeThisMonth = incomeThisMonth,
             expenseThisMonth = expenseThisMonth,
+            averageMonthlyIncome = avgIncome,
+            savingsRatePercent = savingsRate,
             fixedBillStatuses = fixedStatuses,
             runwayInfo = runway,
             monthlyIncomeTrend = trend
@@ -118,11 +146,7 @@ class FreelanceFlowViewModel(
 
     init {
         viewModelScope.launch {
-            val initialized = prefsRepository.isSeedInitialized()
-            repository.ensureSeeded(alreadyInitialized = initialized)
-            if (!initialized) {
-                prefsRepository.markSeedInitialized()
-            }
+            repository.ensureInitialized()
         }
     }
 
@@ -143,7 +167,7 @@ class FreelanceFlowViewModel(
             pockets = state.pockets,
             paidFixedBillsThisMonth = paidFixed,
             manualOverrides = manualOverrides,
-            autoRemainderForReward = state.userPrefs.autoRemainderForReward
+            autoRemainderForReward = state.autoRemainderForReward
         )
     }
 
@@ -166,7 +190,7 @@ class FreelanceFlowViewModel(
                 allocations = records,
                 note = note
             )
-            _events.tryEmit("Pendapatan \"$projectTitle\" berhasil dialokasikan ke kantong!")
+            _events.tryEmit("Pendapatan \"$projectTitle\" tersimpan di SQL & terbagi otomatis!")
         }
     }
 
@@ -186,7 +210,7 @@ class FreelanceFlowViewModel(
                 dateMillis = dateMillis,
                 note = note
             )
-            _events.tryEmit("Pengeluaran \"$title\" berhasil dicatat.")
+            _events.tryEmit("Pengeluaran \"$title\" dicatat ke database SQL.")
         }
     }
 
@@ -211,14 +235,21 @@ class FreelanceFlowViewModel(
         }
     }
 
+    fun deleteTransaction(entry: TransactionWithAllocations) {
+        viewModelScope.launch {
+            repository.deleteTransaction(entry.transaction.id)
+            _events.tryEmit("Transaksi \"${entry.transaction.title}\" dihapus & saldo disesuaikan.")
+        }
+    }
+
     fun saveBudgetSettings(
         updatedPockets: List<PocketEntity>,
         autoRemainderForReward: Boolean
     ) {
         viewModelScope.launch {
             repository.updatePockets(updatedPockets)
-            prefsRepository.setAutoRemainderForReward(autoRemainderForReward)
-            _events.tryEmit("Pengaturan anggaran & target berhasil disimpan.")
+            repository.setAutoRemainderForReward(autoRemainderForReward)
+            _events.tryEmit("Pengaturan anggaran & target tersimpan di SQL.")
         }
     }
 
@@ -252,9 +283,57 @@ class FreelanceFlowViewModel(
         }
     }
 
+    fun addFixedBill(
+        name: String,
+        monthlyTarget: Long,
+        iconKey: String,
+        colorHex: Long
+    ) {
+        if (name.isBlank() || monthlyTarget <= 0L) return
+        viewModelScope.launch {
+            repository.addCustomPocket(
+                name = name,
+                type = PocketType.FIXED_BILL,
+                monthlyTarget = monthlyTarget,
+                percentage = 0,
+                iconKey = iconKey,
+                colorHex = colorHex
+            )
+            _events.tryEmit("Tagihan wajib \"$name\" berhasil ditambahkan ke SQL.")
+        }
+    }
+
+    fun updateFixedBill(
+        pocket: PocketEntity,
+        name: String,
+        monthlyTarget: Long,
+        iconKey: String,
+        colorHex: Long
+    ) {
+        if (name.isBlank() || monthlyTarget <= 0L) return
+        viewModelScope.launch {
+            repository.updateFixedBill(
+                pocket = pocket,
+                name = name,
+                monthlyTarget = monthlyTarget,
+                iconKey = iconKey,
+                colorHex = colorHex
+            )
+            _events.tryEmit("Tagihan wajib \"$name\" diperbarui di SQL.")
+        }
+    }
+
+    fun deleteFixedBill(pocket: PocketEntity) {
+        if (pocket.pocketType() != PocketType.FIXED_BILL) return
+        viewModelScope.launch {
+            repository.deleteFixedBill(pocket.id)
+            _events.tryEmit("Tagihan wajib \"${pocket.name}\" dihapus dari SQL.")
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
-            prefsRepository.setThemeMode(mode)
+            repository.setThemeMode(mode)
         }
     }
 
@@ -264,14 +343,13 @@ class FreelanceFlowViewModel(
 
     fun toggleHideBalance() {
         viewModelScope.launch {
-            prefsRepository.toggleHideBalance()
+            repository.toggleHideBalance()
         }
     }
 
     fun resetAllData() {
         viewModelScope.launch {
             repository.resetAllDataToCleanState()
-            prefsRepository.resetBudgetPrefs()
             _events.tryEmit("Semua data & data dummy berhasil dihapus. Saldo kembali ke Rp0.")
         }
     }
@@ -285,12 +363,11 @@ class FreelanceFlowViewModel(
     }
 
     class Factory(
-        private val repository: FreelanceFlowRepository,
-        private val prefsRepository: UserPreferencesRepository
+        private val repository: FreelanceFlowRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return FreelanceFlowViewModel(repository, prefsRepository) as T
+            return FreelanceFlowViewModel(repository) as T
         }
     }
 }

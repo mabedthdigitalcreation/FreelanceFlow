@@ -7,24 +7,41 @@ import com.example.ui.theme.PocketColorCoral
 import com.example.ui.theme.PocketColorEmerald
 import com.example.ui.theme.PocketColorTeal
 import com.example.ui.theme.PocketColorViolet
+import com.example.ui.theme.ThemeMode
 import com.example.util.toYearMonth
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.Calendar
 import java.util.UUID
 
 class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
 
     val pockets: Flow<List<PocketEntity>> = dao.observePockets()
-    val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
+    val transactions: Flow<List<TransactionWithAllocations>> = dao.observeTransactionsWithAllocations()
+    val allocationCount: Flow<Int> = dao.observeAllocationCount()
+    val settings: Flow<AppSettingsEntity> = dao.observeSettings().map { it ?: AppSettingsEntity() }
 
-    suspend fun ensureSeeded(alreadyInitialized: Boolean) {
+    suspend fun ensureInitialized() {
+        val existingSettings = dao.getSettingsSnapshot()
+        val alreadyInitialized = existingSettings?.seedInitialized ?: false
+
         if (dao.countPockets() == 0) {
             if (!alreadyInitialized) {
-                val (seedPockets, seedTransactions) = createSeedDataset()
-                dao.replaceAllData(seedPockets, seedTransactions)
+                val (seedPockets, seedTransactions, seedAllocations) = createSeedDataset()
+                dao.replaceAllData(seedPockets, seedTransactions, seedAllocations)
             } else {
-                resetAllDataToCleanState()
+                val cleanPockets = createDefaultPockets(withInitialBalances = false)
+                dao.replaceAllData(cleanPockets, emptyList(), emptyList())
             }
+        }
+
+        if (existingSettings == null || !existingSettings.seedInitialized) {
+            dao.upsertSettings(
+                (existingSettings ?: AppSettingsEntity()).copy(
+                    seedInitialized = true,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
         }
     }
 
@@ -36,18 +53,28 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         allocations: List<AllocationRecord>,
         note: String = ""
     ) {
+        val txId = UUID.randomUUID().toString()
         val tx = TransactionEntity(
-            id = UUID.randomUUID().toString(),
+            id = txId,
             type = TransactionType.INCOME.name,
             title = projectTitle.trim(),
             amount = amount,
             dateMillis = dateMillis,
             yearMonth = toYearMonth(dateMillis),
             paymentStatus = status.name,
-            allocationsJson = serializeAllocationsJson(allocations),
             note = note.trim()
         )
-        dao.recordIncomeAndAllocate(tx, allocations)
+        val allocationEntities = allocations.map { rec ->
+            TransactionAllocationEntity(
+                transactionId = txId,
+                pocketId = rec.pocketId,
+                pocketName = rec.pocketName,
+                amount = rec.amount,
+                stage = rec.stage,
+                percentageApplied = rec.percentageApplied
+            )
+        }
+        dao.recordIncomeAndAllocate(tx, allocationEntities)
     }
 
     suspend fun recordExpense(
@@ -93,12 +120,12 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         dao.recordTransferBetweenPockets(tx, fromPocketId, toPocketId, amount)
     }
 
-    suspend fun updatePockets(updated: List<PocketEntity>) {
-        dao.updatePockets(updated)
+    suspend fun deleteTransaction(transactionId: String) {
+        dao.deleteTransactionAndRollbackBalances(transactionId)
     }
 
-    suspend fun updateSinglePocket(pocket: PocketEntity) {
-        dao.updatePocket(pocket)
+    suspend fun updatePockets(updated: List<PocketEntity>) {
+        dao.updatePockets(updated)
     }
 
     suspend fun addCustomPocket(
@@ -130,21 +157,86 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         dao.deleteCustomPocket(pocketId)
     }
 
+    suspend fun updateFixedBill(
+        pocket: PocketEntity,
+        name: String,
+        monthlyTarget: Long,
+        iconKey: String,
+        colorHex: Long
+    ) {
+        dao.updatePocket(
+            pocket.copy(
+                name = name.trim(),
+                monthlyTarget = monthlyTarget.coerceAtLeast(0L),
+                iconKey = iconKey,
+                colorHex = colorHex
+            )
+        )
+    }
+
+    suspend fun deleteFixedBill(pocketId: String) {
+        dao.deleteFixedBillPocket(pocketId)
+    }
+
+    // --- SQL SETTINGS MUTATIONS ---
+    suspend fun setThemeMode(mode: ThemeMode) {
+        val current = dao.getSettingsSnapshot() ?: AppSettingsEntity(seedInitialized = true)
+        dao.upsertSettings(
+            current.copy(
+                themeMode = mode.name,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun toggleHideBalance() {
+        val current = dao.getSettingsSnapshot() ?: AppSettingsEntity(seedInitialized = true)
+        dao.upsertSettings(
+            current.copy(
+                hideBalance = !current.hideBalance,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setAutoRemainderForReward(enabled: Boolean) {
+        val current = dao.getSettingsSnapshot() ?: AppSettingsEntity(seedInitialized = true)
+        dao.upsertSettings(
+            current.copy(
+                autoRemainderForReward = enabled,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Completely deletes all dummy/user transactions, allocations, custom pockets,
+     * zeroes all default pocket balances, and resets budget prefs inside SQL.
+     */
+    suspend fun resetAllDataToCleanState() {
+        val defaultEmptyPockets = createDefaultPockets(withInitialBalances = false)
+        dao.replaceAllData(defaultEmptyPockets, emptyList(), emptyList())
+        val current = dao.getSettingsSnapshot() ?: AppSettingsEntity()
+        dao.upsertSettings(
+            current.copy(
+                hideBalance = false,
+                autoRemainderForReward = true,
+                seedInitialized = true,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun getExportJson(): String {
         val p = dao.getPocketsSnapshot()
-        val t = dao.getTransactionsSnapshot()
+        val t = dao.getTransactionsWithAllocationsSnapshot()
         return BudgetingEngine.buildBackupJson(p, t)
     }
 
     suspend fun getExportCsv(): String {
         val p = dao.getPocketsSnapshot()
-        val t = dao.getTransactionsSnapshot()
+        val t = dao.getTransactionsWithAllocationsSnapshot()
         return BudgetingEngine.buildTransactionsCsv(p, t)
-    }
-
-    suspend fun resetAllDataToCleanState() {
-        val defaultEmptyPockets = createDefaultPockets(withInitialBalances = false)
-        dao.replaceAllData(defaultEmptyPockets, emptyList())
     }
 
     private fun createDefaultPockets(withInitialBalances: Boolean): List<PocketEntity> {
@@ -224,7 +316,7 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         )
     }
 
-    private fun createSeedDataset(): Pair<List<PocketEntity>, List<TransactionEntity>> {
+    private fun createSeedDataset(): Triple<List<PocketEntity>, List<TransactionEntity>, List<TransactionAllocationEntity>> {
         val pockets = createDefaultPockets(withInitialBalances = true)
 
         fun dateOffset(monthsAgo: Int, dayOfMonth: Int): Long {
@@ -240,46 +332,11 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         }
 
         val currentMonthIncomeDate = dateOffset(0, 1)
-        val currentMonthAllocations = listOf(
-            AllocationRecord(BudgetingEngine.POCKET_BPJS, "BPJS Kesehatan", 150_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_INTERNET, "Internet & WiFi", 200_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_DAILY, "Kebutuhan Harian", 1_102_500L, 2, 45),
-            AllocationRecord(BudgetingEngine.POCKET_EMERGENCY, "Dana Darurat", 490_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_SAVINGS, "Tabungan / Investasi", 490_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_REWARD, "Self-Reward", 367_500L, 2, 15)
-        )
-
         val lastMonthIncomeDate = dateOffset(1, 14)
-        val lastMonthAllocations = listOf(
-            AllocationRecord(BudgetingEngine.POCKET_BPJS, "BPJS Kesehatan", 150_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_INTERNET, "Internet & WiFi", 350_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_DAILY, "Kebutuhan Harian", 3_150_000L, 2, 45),
-            AllocationRecord(BudgetingEngine.POCKET_EMERGENCY, "Dana Darurat", 1_400_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_SAVINGS, "Tabungan / Investasi", 1_400_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_REWARD, "Self-Reward", 1_050_000L, 2, 15)
-        )
-
         val twoMonthsAgoDate = dateOffset(2, 18)
-        val twoMonthsAllocations = listOf(
-            AllocationRecord(BudgetingEngine.POCKET_BPJS, "BPJS Kesehatan", 150_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_INTERNET, "Internet & WiFi", 350_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_DAILY, "Kebutuhan Harian", 2_565_000L, 2, 45),
-            AllocationRecord(BudgetingEngine.POCKET_EMERGENCY, "Dana Darurat", 1_140_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_SAVINGS, "Tabungan / Investasi", 1_140_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_REWARD, "Self-Reward", 855_000L, 2, 15)
-        )
-
         val threeMonthsAgoDate = dateOffset(3, 21)
-        val threeMonthsAllocations = listOf(
-            AllocationRecord(BudgetingEngine.POCKET_BPJS, "BPJS Kesehatan", 150_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_INTERNET, "Internet & WiFi", 350_000L, 1, 0),
-            AllocationRecord(BudgetingEngine.POCKET_DAILY, "Kebutuhan Harian", 1_935_000L, 2, 45),
-            AllocationRecord(BudgetingEngine.POCKET_EMERGENCY, "Dana Darurat", 860_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_SAVINGS, "Tabungan / Investasi", 860_000L, 2, 20),
-            AllocationRecord(BudgetingEngine.POCKET_REWARD, "Self-Reward", 645_000L, 2, 15)
-        )
-
         val now = System.currentTimeMillis()
+
         val transactions = listOf(
             TransactionEntity(
                 id = "seed_tx_income_cur",
@@ -289,7 +346,6 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
                 dateMillis = currentMonthIncomeDate,
                 yearMonth = toYearMonth(currentMonthIncomeDate),
                 paymentStatus = PaymentStatus.DP.name,
-                allocationsJson = serializeAllocationsJson(currentMonthAllocations),
                 note = "Termin 1 (50% DP) — alokasi Internet parsial dulu"
             ),
             TransactionEntity(
@@ -320,7 +376,6 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
                 dateMillis = lastMonthIncomeDate,
                 yearMonth = toYearMonth(lastMonthIncomeDate),
                 paymentStatus = PaymentStatus.PELUNASAN.name,
-                allocationsJson = serializeAllocationsJson(lastMonthAllocations),
                 note = "Pelunasan penuh desain 28 layar"
             ),
             TransactionEntity(
@@ -341,7 +396,6 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
                 dateMillis = twoMonthsAgoDate,
                 yearMonth = toYearMonth(twoMonthsAgoDate),
                 paymentStatus = PaymentStatus.PELUNASAN.name,
-                allocationsJson = serializeAllocationsJson(twoMonthsAllocations),
                 note = "Project dashboard SaaS"
             ),
             TransactionEntity(
@@ -362,11 +416,25 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
                 dateMillis = threeMonthsAgoDate,
                 yearMonth = toYearMonth(threeMonthsAgoDate),
                 paymentStatus = PaymentStatus.PELUNASAN.name,
-                allocationsJson = serializeAllocationsJson(threeMonthsAllocations),
                 note = "Audit komponen UI & dokumentasi"
             )
         )
 
-        return pockets to transactions
+        val allocations = buildList {
+            fun addSet(txId: String, bpjs: Long, internet: Long, daily: Long, emergency: Long, savings: Long, reward: Long) {
+                add(TransactionAllocationEntity(transactionId = txId, pocketId = BudgetingEngine.POCKET_BPJS, pocketName = "BPJS Kesehatan", amount = bpjs, stage = 1, percentageApplied = 0))
+                add(TransactionAllocationEntity(transactionId = txId, pocketId = BudgetingEngine.POCKET_INTERNET, pocketName = "Internet & WiFi", amount = internet, stage = 1, percentageApplied = 0))
+                add(TransactionAllocationEntity(transactionId = txId, pocketId = BudgetingEngine.POCKET_DAILY, pocketName = "Kebutuhan Harian", amount = daily, stage = 2, percentageApplied = 45))
+                add(TransactionAllocationEntity(transactionId = txId, pocketId = BudgetingEngine.POCKET_EMERGENCY, pocketName = "Dana Darurat", amount = emergency, stage = 2, percentageApplied = 20))
+                add(TransactionAllocationEntity(transactionId = txId, pocketId = BudgetingEngine.POCKET_SAVINGS, pocketName = "Tabungan / Investasi", amount = savings, stage = 2, percentageApplied = 20))
+                add(TransactionAllocationEntity(transactionId = txId, pocketId = BudgetingEngine.POCKET_REWARD, pocketName = "Self-Reward", amount = reward, stage = 2, percentageApplied = 15))
+            }
+            addSet("seed_tx_income_cur", 150_000L, 200_000L, 1_102_500L, 490_000L, 490_000L, 367_500L)
+            addSet("seed_tx_income_m1", 150_000L, 350_000L, 3_150_000L, 1_400_000L, 1_400_000L, 1_050_000L)
+            addSet("seed_tx_income_m2", 150_000L, 350_000L, 2_565_000L, 1_140_000L, 1_140_000L, 855_000L)
+            addSet("seed_tx_income_m3", 150_000L, 350_000L, 1_935_000L, 860_000L, 860_000L, 645_000L)
+        }
+
+        return Triple(pockets, transactions, allocations)
     }
 }

@@ -3,8 +3,8 @@ package com.example.domain
 import com.example.data.AllocationRecord
 import com.example.data.PocketEntity
 import com.example.data.PocketType
-import com.example.data.TransactionEntity
 import com.example.data.TransactionType
+import com.example.data.TransactionWithAllocations
 import com.example.util.formatDateShort
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,7 +36,7 @@ data class AllocationPreviewResult(
     val totalStage1Auto: Long,
     val remainingAfterStage1: Long,
     val totalAllocatedFinal: Long,
-    val deltaFromIncome: Long, // positive = unallocated remainder, negative = over-allocated
+    val deltaFromIncome: Long,
     val hasManualOverrides: Boolean
 ) {
     val allItems: List<AllocationPreviewItem> get() = stage1Items + stage2Items
@@ -66,13 +66,9 @@ object BudgetingEngine {
     const val POCKET_SAVINGS = "savings"
     const val POCKET_REWARD = "reward"
 
-    /**
-     * Calculates how much has been allocated to each fixed-bill pocket during [yearMonth]
-     * from INCOME transactions (plus incoming transfers to fixed-bill pockets).
-     */
     fun calculateFixedBillsPaidInMonth(
         pockets: List<PocketEntity>,
-        transactions: List<TransactionEntity>,
+        transactions: List<TransactionWithAllocations>,
         yearMonth: String
     ): Map<String, Long> {
         val fixedIds = pockets
@@ -84,11 +80,12 @@ object BudgetingEngine {
         fixedIds.forEach { totals[it] = 0L }
 
         transactions.asSequence()
-            .filter { it.yearMonth == yearMonth }
-            .forEach { tx ->
+            .filter { it.transaction.yearMonth == yearMonth }
+            .forEach { entry ->
+                val tx = entry.transaction
                 when (tx.transactionType()) {
                     TransactionType.INCOME -> {
-                        tx.parsedAllocations().forEach { rec ->
+                        entry.allocations.forEach { rec ->
                             if (rec.pocketId in fixedIds && rec.amount > 0L) {
                                 totals[rec.pocketId] = (totals[rec.pocketId] ?: 0L) + rec.amount
                             }
@@ -108,7 +105,7 @@ object BudgetingEngine {
 
     fun buildFixedBillStatuses(
         pockets: List<PocketEntity>,
-        transactions: List<TransactionEntity>,
+        transactions: List<TransactionWithAllocations>,
         yearMonth: String
     ): List<FixedBillStatus> {
         val paidMap = calculateFixedBillsPaidInMonth(pockets, transactions, yearMonth)
@@ -129,14 +126,6 @@ object BudgetingEngine {
             }
     }
 
-    /**
-     * Runs Smart Hybrid Budgeting:
-     * Stage 1: Fill unpaid shortfalls for FIXED_BILL pockets in the target month.
-     *          If already paid off for the month, auto-allocation is Rp0.
-     * Stage 2: Split remaining funds by percentage across PERCENTAGE & AUTO_REMAINDER pockets,
-     *          assigning rounding remainder cleanly to the AUTO_REMAINDER pocket (or last pocket).
-     * Applies any [manualOverrides] on top while reporting exact delta vs [incomeAmount].
-     */
     fun calculateSmartAllocation(
         incomeAmount: Long,
         pockets: List<PocketEntity>,
@@ -242,14 +231,9 @@ object BudgetingEngine {
         )
     }
 
-    /**
-     * Calculates Runway (months of survival):
-     * Dana Darurat balance / Average monthly expense of Kebutuhan Harian
-     * (falls back to Kebutuhan Harian monthly target if historical expense data is too low/empty).
-     */
     fun calculateRunway(
         pockets: List<PocketEntity>,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionWithAllocations>
     ): RunwayInfo {
         val emergencyPocket = pockets.firstOrNull { it.id == POCKET_EMERGENCY }
             ?: pockets.firstOrNull { it.name.contains("darurat", ignoreCase = true) }
@@ -260,6 +244,7 @@ object BudgetingEngine {
 
         val dailyExpensesByMonth = if (dailyPocket != null) {
             transactions
+                .map { it.transaction }
                 .filter { it.transactionType() == TransactionType.EXPENSE && it.pocketId == dailyPocket.id }
                 .groupBy { it.yearMonth }
                 .mapValues { (_, list) -> list.sumOf { it.amount } }
@@ -312,11 +297,11 @@ object BudgetingEngine {
 
     fun buildBackupJson(
         pockets: List<PocketEntity>,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionWithAllocations>
     ): String {
         val root = JSONObject().apply {
             put("app", "FreelanceFlow")
-            put("version", 1)
+            put("databaseEngine", "SQLite (Room Relational v2)")
             put("exportedAtMillis", System.currentTimeMillis())
             put("totalBalance", pockets.sumOf { it.balance })
 
@@ -336,7 +321,18 @@ object BudgetingEngine {
             put("pockets", pocketsArr)
 
             val txArr = JSONArray()
-            transactions.forEach { tx ->
+            transactions.forEach { entry ->
+                val tx = entry.transaction
+                val allocArr = JSONArray()
+                entry.allocations.forEach { a ->
+                    allocArr.put(JSONObject().apply {
+                        put("pocketId", a.pocketId)
+                        put("pocketName", a.pocketName)
+                        put("amount", a.amount)
+                        put("stage", a.stage)
+                        put("percentageApplied", a.percentageApplied)
+                    })
+                }
                 txArr.put(JSONObject().apply {
                     put("id", tx.id)
                     put("type", tx.type)
@@ -347,7 +343,7 @@ object BudgetingEngine {
                     put("paymentStatus", tx.paymentStatus ?: JSONObject.NULL)
                     put("pocketId", tx.pocketId ?: JSONObject.NULL)
                     put("targetPocketId", tx.targetPocketId ?: JSONObject.NULL)
-                    put("allocations", JSONArray(tx.allocationsJson.ifBlank { "[]" }))
+                    put("allocations", allocArr)
                     put("note", tx.note)
                 })
             }
@@ -358,12 +354,13 @@ object BudgetingEngine {
 
     fun buildTransactionsCsv(
         pockets: List<PocketEntity>,
-        transactions: List<TransactionEntity>
+        transactions: List<TransactionWithAllocations>
     ): String {
         val pocketNames = pockets.associate { it.id to it.name }
         val sb = StringBuilder()
         sb.appendLine("Tanggal,Tipe,Judul/Project,Nominal (IDR),Status,Kantong Sumber,Kantong Tujuan,Catatan")
-        transactions.forEach { tx ->
+        transactions.forEach { entry ->
+            val tx = entry.transaction
             val dateStr = formatDateShort(tx.dateMillis)
             val typeStr = when (tx.transactionType()) {
                 TransactionType.INCOME -> "Pemasukan"

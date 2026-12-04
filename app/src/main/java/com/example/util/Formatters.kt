@@ -112,3 +112,22 @@ fun lastNYearMonths(count: Int, anchorMillis: Long = System.currentTimeMillis())
     }
     return result
 }
+
+fun timeAwareGreeting(): String {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    return when (hour) {
+        in 4..10 -> "Selamat Pagi"
+        in 11..14 -> "Selamat Siang"
+        in 15..17 -> "Selamat Sore"
+        else -> "Selamat Malam"
+    }
+}
+
+fun formatRunwayProjection(months: Double): String {
+    if (months < 0.5) return "Segera isi Dana Darurat"
+    val cal = Calendar.getInstance()
+    val wholeMonths = months.toInt().coerceAtMost(120)
+    cal.add(Calendar.MONTH, wholeMonths)
+    val ym = toYearMonth(cal.timeInMillis)
+    return "Menopang hingga ~${formatMonthFull(ym)}"
+}

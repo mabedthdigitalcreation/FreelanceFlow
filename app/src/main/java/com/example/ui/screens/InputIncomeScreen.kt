@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -51,21 +52,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.PaymentStatus
 import com.example.domain.AllocationPreviewItem
 import com.example.domain.AllocationPreviewResult
 import com.example.domain.BudgetingEngine
 import com.example.ui.FreelanceFlowUiState
+import com.example.ui.components.BarSegment
 import com.example.ui.components.FintechCard
 import com.example.ui.components.PocketIconBadge
 import com.example.ui.components.RupiahAmountField
+import com.example.ui.components.StackedAllocationBar
 import com.example.ui.components.StatusPill
+import com.example.ui.components.Tactile3DButton
 import com.example.ui.theme.Amber600
 import com.example.ui.theme.Coral600
 import com.example.ui.theme.Emerald500
+import com.example.ui.theme.MoneyDisplayStyle
 import com.example.ui.theme.MoneyMediumStyle
 import com.example.ui.theme.MoneySmallStyle
 import com.example.util.formatDateShort
@@ -92,11 +100,12 @@ fun InputIncomeScreen(
     var editingItem by remember { mutableStateOf<AllocationPreviewItem?>(null) }
 
     val nominal = parseRupiahDigits(amountDigits)
-    val preview = remember(nominal, dateMillis, manualOverrides, state.pockets, state.transactions, state.userPrefs.autoRemainderForReward) {
+    val preview = remember(nominal, dateMillis, manualOverrides, state.pockets, state.transactions, state.autoRemainderForReward) {
         computePreview(nominal, dateMillis, manualOverrides)
     }
 
     val quickAmounts = listOf(
+        500_000L to "+500 Rb",
         1_000_000L to "+1 Jt",
         2_500_000L to "+2,5 Jt",
         5_000_000L to "+5 Jt",
@@ -105,73 +114,148 @@ fun InputIncomeScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Input Pendapatan Project",
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = "Input Pendapatan",
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Dana otomatis dibagi dengan Smart Hybrid Budgeting secara real-time.",
+                    text = "Smart Hybrid Budgeting langsung membagi dana ke tiap kantong secara real-time.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Form Card
+        // Creative Neobank 3D Nominal Hero Card
+        item {
+            FintechCard(
+                modifier = Modifier.fillMaxWidth(),
+                accentGlow = Emerald500
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "NOMINAL PROJECT MASUK",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (nominal > 0L) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            amountDigits = ""
+                                            manualOverrides = emptyMap()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Bersihkan nominal",
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (nominal > 0L) {
+                            Text(
+                                text = formatRupiah(nominal),
+                                style = MoneyDisplayStyle.copy(color = MaterialTheme.colorScheme.primary)
+                            )
+                        }
+
+                        RupiahAmountField(
+                            rawDigits = amountDigits,
+                            onDigitsChange = { newDigits ->
+                                amountDigits = newDigits
+                                if (manualOverrides.isNotEmpty()) {
+                                    manualOverrides = emptyMap()
+                                }
+                            },
+                            label = "Ketik Nominal (IDR)",
+                            testTagName = "income_amount_input"
+                        )
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(quickAmounts) { (addVal, label) ->
+                                SuggestionChip(
+                                    onClick = {
+                                        val updated = (nominal + addVal).coerceAtMost(999_000_000_000L)
+                                        amountDigits = updated.toString()
+                                        manualOverrides = emptyMap()
+                                    },
+                                    label = { Text(label, fontWeight = FontWeight.SemiBold) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Project Details Card
         item {
             FintechCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    Text(
+                        text = "Detail Project & Klien",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
                     OutlinedTextField(
                         value = projectTitle,
                         onValueChange = { projectTitle = it },
                         label = { Text("Nama Project / Klien") },
-                        placeholder = { Text("Misal: Redesign App — PT Karya Digital") },
+                        placeholder = { Text("Misal: Mobile App UI — PT Karya Digital") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("income_project_name_input")
                     )
 
-                    RupiahAmountField(
-                        rawDigits = amountDigits,
-                        onDigitsChange = { newDigits ->
-                            amountDigits = newDigits
-                            if (manualOverrides.isNotEmpty()) {
-                                manualOverrides = emptyMap()
-                            }
-                        },
-                        label = "Nominal Pendapatan",
-                        testTagName = "income_amount_input"
-                    )
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(quickAmounts) { (addVal, label) ->
-                            SuggestionChip(
-                                onClick = {
-                                    val updated = (nominal + addVal).coerceAtMost(999_000_000_000L)
-                                    amountDigits = updated.toString()
-                                    manualOverrides = emptyMap()
-                                },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-
-                    // Date selector
+                    // Date selector & Status chips stacked cleanly to avoid crowding on narrow phones
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
@@ -179,7 +263,9 @@ fun InputIncomeScreen(
                             .testTag("income_date_picker_btn")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -200,34 +286,37 @@ fun InputIncomeScreen(
                                     Text(
                                         text = formatDateShort(dateMillis),
                                         style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
                             Text(
                                 text = "Ubah",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
 
-                    // Status DP / Pelunasan
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Status Pembayaran",
+                            text = "Status:",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PaymentStatus.entries.forEach { st ->
-                                FilterChip(
-                                    selected = paymentStatus == st,
-                                    onClick = { paymentStatus = st },
-                                    label = { Text(st.label) },
-                                    modifier = Modifier.testTag("status_chip_${st.name.lowercase()}")
-                                )
-                            }
+                        PaymentStatus.entries.forEach { st ->
+                            FilterChip(
+                                selected = paymentStatus == st,
+                                onClick = { paymentStatus = st },
+                                label = { Text(st.label, maxLines = 1) },
+                                modifier = Modifier.testTag("status_chip_${st.name.lowercase()}")
+                            )
                         }
                     }
 
@@ -235,16 +324,16 @@ fun InputIncomeScreen(
                         value = note,
                         onValueChange = { note = it },
                         label = { Text("Catatan (Opsional)") },
-                        placeholder = { Text("Invoice #012 / termin 2") },
+                        placeholder = { Text("Invoice #015 / termin akhir") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
 
-        // Smart Hybrid Budgeting Real-Time Preview
+        // Real-Time Visual Smart Hybrid Allocation Preview
         item {
             SmartAllocationPreviewCard(
                 preview = preview,
@@ -262,10 +351,10 @@ fun InputIncomeScreen(
             )
         }
 
-        // Submit Button
+        // 3D Tactile Save CTA
         item {
             val canSave = projectTitle.isNotBlank() && nominal > 0L && preview.isBalanced
-            Button(
+            Tactile3DButton(
                 onClick = {
                     onSaveIncome(projectTitle, nominal, dateMillis, paymentStatus, preview, note)
                     projectTitle = ""
@@ -273,24 +362,35 @@ fun InputIncomeScreen(
                     note = ""
                     manualOverrides = emptyMap()
                 },
+                containerColor = Emerald500,
+                contentColor = Color(0xFF022C22),
                 enabled = canSave,
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(vertical = 16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_income_button")
+                depth = 6.dp,
+                cornerRadius = 20.dp,
+                testTagName = "save_income_button",
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (nominal > 0L) "Simpan & Alokasikan ${formatRupiah(nominal)}" else "Masukkan Nominal Project",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.padding(vertical = 16.dp, horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (canSave) Color(0xFF022C22) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (nominal > 0L) "Simpan & Alokasikan ${formatRupiah(nominal)}" else "Masukkan Nominal Project",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canSave) Color(0xFF022C22) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -359,12 +459,12 @@ private fun SmartAllocationPreviewCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Preview Alokasi Cerdas",
+                            text = "Simulasi Pembagian Dana",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Ketuk ikon edit untuk override manual",
+                            text = "Ketuk kantong mana saja untuk override manual",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -388,19 +488,25 @@ private fun SmartAllocationPreviewCard(
 
             if (preview.totalIncome <= 0L) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Ketik nominal pendapatan di atas untuk melihat simulasi pembagian Tahap 1 (Tagihan Tetap) dan Tahap 2 (Persentase Otomatis).",
+                        text = "Ketik nominal pendapatan di atas untuk melihat visualisasi pembagian Tahap 1 (Tagihan Tetap) dan Tahap 2 (Persentase Otomatis).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(14.dp)
                     )
                 }
             } else {
-                // Stage 1 section
+                // Visual Multi-Color Stacked Split Bar
+                val segments = preview.allItems
+                    .filter { it.finalAmount > 0L }
+                    .map { BarSegment(colorHex = it.pocket.colorHex, weight = it.finalAmount.toFloat()) }
+                StackedAllocationBar(segments = segments, height = 12.dp)
+
+                // Stage 1
                 if (preview.stage1Items.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill(
@@ -416,7 +522,7 @@ private fun SmartAllocationPreviewCard(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Stage 2 section
+                // Stage 2
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -424,14 +530,17 @@ private fun SmartAllocationPreviewCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPill(
-                            text = "TAHAP 2 • PEMBAGIAN PERSENTASE",
+                            text = "TAHAP 2 • SPLIT",
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Sisa ${formatRupiah(preview.remainingAfterStage1)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     preview.stage2Items.forEach { item ->
@@ -439,7 +548,7 @@ private fun SmartAllocationPreviewCard(
                     }
                 }
 
-                // Balance check footer
+                // Balance check pill
                 AnimatedVisibility(visible = true) {
                     val isBalanced = preview.isBalanced
                     val bgColor = if (isBalanced) {
@@ -450,7 +559,7 @@ private fun SmartAllocationPreviewCard(
                     val contentColor = if (isBalanced) Emerald500 else Coral600
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = bgColor,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -463,7 +572,10 @@ private fun SmartAllocationPreviewCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Icon(
                                         imageVector = if (isBalanced) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
                                         contentDescription = null,
@@ -474,18 +586,23 @@ private fun SmartAllocationPreviewCard(
                                     Text(
                                         text = when {
                                             isBalanced -> "Alokasi pas 100%"
-                                            preview.deltaFromIncome > 0L -> "Belum terbagi: ${formatRupiah(preview.deltaFromIncome)}"
-                                            else -> "Melebihi nominal: ${formatRupiah(-preview.deltaFromIncome)}"
+                                            preview.deltaFromIncome > 0L -> "Sisa: ${formatRupiah(preview.deltaFromIncome)}"
+                                            else -> "Lebih: ${formatRupiah(-preview.deltaFromIncome)}"
                                         },
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = contentColor
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = formatRupiah(preview.totalAllocatedFinal),
                                     style = MoneySmallStyle,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
@@ -513,12 +630,12 @@ private fun AllocationPreviewRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(
                 if (item.isOverridden) {
-                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.3f)
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
                 }
             )
             .clickable(onClick = onEdit)
@@ -528,7 +645,7 @@ private fun AllocationPreviewRow(
         PocketIconBadge(
             iconKey = item.pocket.iconKey,
             colorHex = item.pocket.colorHex,
-            size = 34.dp,
+            size = 36.dp,
             iconSize = 17.dp
         )
         Spacer(modifier = Modifier.width(10.dp))
@@ -537,41 +654,48 @@ private fun AllocationPreviewRow(
                 Text(
                     text = item.pocket.name,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (item.isOverridden) {
                     Text(
                         text = "Manual",
                         style = MaterialTheme.typography.labelSmall,
                         color = Amber600,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }
             val desc = if (item.stage == 1) {
-                if (item.fixedBillShortfall == 0L) {
-                    "Sudah lunas bulan ini (Rp0)"
-                } else {
-                    "Kurang ${formatRupiah(item.fixedBillShortfall)} dari target"
-                }
+                if (item.fixedBillShortfall == 0L) "Sudah lunas bulan ini (Rp0)"
+                else "Kurang ${formatRupiah(item.fixedBillShortfall)} dari target"
             } else {
                 "${item.effectivePercentage}% dari sisa dana"
             }
             Text(
                 text = desc,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = formatRupiah(item.finalAmount),
-            style = MoneyMediumStyle.copy(
+            style = MoneySmallStyle.copy(
                 color = if (item.finalAmount > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            ),
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
         )
         IconButton(
             onClick = onEdit,
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.size(34.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Edit,

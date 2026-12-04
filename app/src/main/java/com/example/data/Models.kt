@@ -1,9 +1,13 @@
 package com.example.data
 
+import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
-import org.json.JSONArray
-import org.json.JSONObject
+import androidx.room.Relation
+import com.example.ui.theme.ThemeMode
 
 enum class PocketType {
     FIXED_BILL,
@@ -28,29 +32,36 @@ data class PocketEntity(
     val name: String,
     val type: String, // PocketType.name
     val balance: Long,
-    val monthlyTarget: Long,
+    @ColumnInfo(name = "monthly_target") val monthlyTarget: Long,
     val percentage: Int, // 0..100 for Stage 2 pockets
-    val iconKey: String,
-    val colorHex: Long,
-    val sortOrder: Int,
-    val isDefault: Boolean = false
+    @ColumnInfo(name = "icon_key") val iconKey: String,
+    @ColumnInfo(name = "color_hex") val colorHex: Long,
+    @ColumnInfo(name = "sort_order") val sortOrder: Int,
+    @ColumnInfo(name = "is_default") val isDefault: Boolean = false
 ) {
     fun pocketType(): PocketType =
         runCatching { PocketType.valueOf(type) }.getOrDefault(PocketType.PERCENTAGE)
 }
 
-@Entity(tableName = "transactions")
+@Entity(
+    tableName = "transactions",
+    indices = [
+        Index(value = ["year_month"]),
+        Index(value = ["type"]),
+        Index(value = ["date_millis"]),
+        Index(value = ["pocket_id"])
+    ]
+)
 data class TransactionEntity(
     @PrimaryKey val id: String,
     val type: String, // TransactionType.name
     val title: String,
     val amount: Long,
-    val dateMillis: Long,
-    val yearMonth: String, // "YYYY-MM"
-    val paymentStatus: String? = null, // PaymentStatus.name
-    val pocketId: String? = null,
-    val targetPocketId: String? = null,
-    val allocationsJson: String = "[]",
+    @ColumnInfo(name = "date_millis") val dateMillis: Long,
+    @ColumnInfo(name = "year_month") val yearMonth: String, // "YYYY-MM"
+    @ColumnInfo(name = "payment_status") val paymentStatus: String? = null, // PaymentStatus.name
+    @ColumnInfo(name = "pocket_id") val pocketId: String? = null,
+    @ColumnInfo(name = "target_pocket_id") val targetPocketId: String? = null,
     val note: String = ""
 ) {
     fun transactionType(): TransactionType =
@@ -58,50 +69,80 @@ data class TransactionEntity(
 
     fun statusEnum(): PaymentStatus? =
         paymentStatus?.let { runCatching { PaymentStatus.valueOf(it) }.getOrNull() }
+}
 
-    fun parsedAllocations(): List<AllocationRecord> = parseAllocationsJson(allocationsJson)
+/**
+ * Normalized child SQL table storing every Smart Hybrid Budgeting allocation line per income transaction.
+ */
+@Entity(
+    tableName = "transaction_allocations",
+    foreignKeys = [
+        ForeignKey(
+            entity = TransactionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["transaction_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["transaction_id"]),
+        Index(value = ["pocket_id"])
+    ]
+)
+data class TransactionAllocationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    @ColumnInfo(name = "transaction_id") val transactionId: String,
+    @ColumnInfo(name = "pocket_id") val pocketId: String,
+    @ColumnInfo(name = "pocket_name") val pocketName: String,
+    val amount: Long,
+    val stage: Int, // 1 = Fixed Bill, 2 = Percentage/Remainder
+    @ColumnInfo(name = "percentage_applied") val percentageApplied: Int = 0
+)
+
+/**
+ * Room @Relation projection joining a TransactionEntity with its normalized SQL allocations.
+ */
+data class TransactionWithAllocations(
+    @Embedded val transaction: TransactionEntity,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "transaction_id"
+    )
+    val allocations: List<TransactionAllocationEntity>
+)
+
+/**
+ * Single-row SQL settings table so even app preferences & seed state persist inside the SQL database.
+ */
+@Entity(tableName = "app_settings")
+data class AppSettingsEntity(
+    @PrimaryKey val id: Int = 1,
+    @ColumnInfo(name = "theme_mode") val themeMode: String = ThemeMode.SYSTEM.name,
+    @ColumnInfo(name = "hide_balance") val hideBalance: Boolean = false,
+    @ColumnInfo(name = "auto_remainder_for_reward") val autoRemainderForReward: Boolean = true,
+    @ColumnInfo(name = "seed_initialized") val seedInitialized: Boolean = false,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun themeModeEnum(): ThemeMode =
+        runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.SYSTEM)
+}
+
+/**
+ * Live SQL table row counts displayed in Settings to confirm SQL persistence.
+ */
+data class SqlDatabaseStats(
+    val pocketCount: Int = 0,
+    val transactionCount: Int = 0,
+    val allocationCount: Int = 0,
+    val settingsCount: Int = 1
+) {
+    val totalRows: Int get() = pocketCount + transactionCount + allocationCount + settingsCount
 }
 
 data class AllocationRecord(
     val pocketId: String,
     val pocketName: String,
     val amount: Long,
-    val stage: Int, // 1 = Fixed Bill, 2 = Percentage/Remainder
+    val stage: Int,
     val percentageApplied: Int = 0
 )
-
-fun serializeAllocationsJson(records: List<AllocationRecord>): String {
-    val array = JSONArray()
-    records.forEach { rec ->
-        val obj = JSONObject().apply {
-            put("pocketId", rec.pocketId)
-            put("pocketName", rec.pocketName)
-            put("amount", rec.amount)
-            put("stage", rec.stage)
-            put("percentageApplied", rec.percentageApplied)
-        }
-        array.put(obj)
-    }
-    return array.toString()
-}
-
-fun parseAllocationsJson(json: String): List<AllocationRecord> {
-    if (json.isBlank()) return emptyList()
-    return runCatching {
-        val array = JSONArray(json)
-        buildList {
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                add(
-                    AllocationRecord(
-                        pocketId = obj.optString("pocketId"),
-                        pocketName = obj.optString("pocketName"),
-                        amount = obj.optLong("amount", 0L),
-                        stage = obj.optInt("stage", 2),
-                        percentageApplied = obj.optInt("percentageApplied", 0)
-                    )
-                )
-            }
-        }
-    }.getOrDefault(emptyList())
-}
