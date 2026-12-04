@@ -89,6 +89,49 @@ interface FreelanceFlowDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSettings(settings: AppSettingsEntity)
 
+    // --- BANK ACCOUNTS WALLET SQL ---
+    @Query("SELECT * FROM bank_accounts ORDER BY sort_order ASC")
+    fun observeBankAccounts(): Flow<List<BankAccountEntity>>
+
+    @Query("SELECT * FROM bank_accounts ORDER BY sort_order ASC")
+    suspend fun getBankAccountsSnapshot(): List<BankAccountEntity>
+
+    @Query("SELECT COUNT(*) FROM bank_accounts")
+    suspend fun countBankAccounts(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBankAccounts(banks: List<BankAccountEntity>)
+
+    @Update
+    suspend fun updateBankAccount(bank: BankAccountEntity)
+
+    @Query("DELETE FROM bank_accounts")
+    suspend fun deleteAllBankAccounts()
+
+    // --- CUSTOM POCKET-TO-BANK ALLOCATION RULES SQL ---
+    @Query("SELECT * FROM pocket_bank_rules")
+    fun observePocketBankRules(): Flow<List<PocketBankRuleEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPocketBankRule(rule: PocketBankRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPocketBankRules(rules: List<PocketBankRuleEntity>)
+
+    @Query("DELETE FROM pocket_bank_rules WHERE pocket_id = :pocketId")
+    suspend fun deletePocketBankRule(pocketId: String)
+
+    @Query("DELETE FROM pocket_bank_rules")
+    suspend fun deleteAllPocketBankRules()
+
+    @Transaction
+    suspend fun replaceAllPocketBankRules(rules: List<PocketBankRuleEntity>) {
+        deleteAllPocketBankRules()
+        if (rules.isNotEmpty()) {
+            insertPocketBankRules(rules)
+        }
+    }
+
     // --- ATOMIC SQL TRANSACTIONS ---
     @Transaction
     suspend fun recordIncomeAndAllocate(

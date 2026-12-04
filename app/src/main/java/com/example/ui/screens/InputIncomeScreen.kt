@@ -62,6 +62,8 @@ import com.example.data.PaymentStatus
 import com.example.domain.AllocationPreviewItem
 import com.example.domain.AllocationPreviewResult
 import com.example.domain.BudgetingEngine
+import com.example.domain.IncomeBankRoutingItem
+import com.example.domain.SmartBankAllocationEngine
 import com.example.ui.FreelanceFlowUiState
 import com.example.ui.components.BarSegment
 import com.example.ui.components.FintechCard
@@ -351,6 +353,18 @@ fun InputIncomeScreen(
             )
         }
 
+        // Smart Multi-Bank Transfer Guide synced with this exact income split & user's Bank Wallet rules
+        val bankRouting = SmartBankAllocationEngine.computeIncomeBankRouting(
+            preview = preview,
+            banks = state.bankAccounts,
+            customRules = state.pocketBankRules
+        )
+        if (bankRouting.isNotEmpty()) {
+            item {
+                IncomeBankTransferGuideCard(items = bankRouting)
+            }
+        }
+
         // 3D Tactile Save CTA
         item {
             val canSave = projectTitle.isNotBlank() && nominal > 0L && preview.isBalanced
@@ -428,6 +442,130 @@ fun InputIncomeScreen(
                 editingItem = null
             }
         )
+    }
+}
+
+@Composable
+private fun IncomeBankTransferGuideCard(
+    items: List<IncomeBankRoutingItem>
+) {
+    FintechCard(
+        modifier = Modifier.fillMaxWidth(),
+        accentGlow = Emerald500
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Panduan Transfer Multi-Bank",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Tabungan otomatis ke bank berbunga tertinggi",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                StatusPill(
+                    text = "${items.size} Bank",
+                    containerColor = Emerald500.copy(alpha = 0.14f),
+                    contentColor = Emerald500
+                )
+            }
+
+            items.forEach { item ->
+                val bank = item.bank
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(bank.primaryColorHex)
+                            ) {
+                                Text(
+                                    text = bank.shortCode,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(bank.accentColorHex),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = bank.bankName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Text(
+                                        text = if (item.isTopSavingsBank) "🏆 ${SmartBankAllocationEngine.formatRateShort(bank.savingsRatePct)}%"
+                                        else "${SmartBankAllocationEngine.formatRateShort(bank.savingsRatePct)}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (item.isTopSavingsBank) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Text(
+                                    text = item.pocketSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = formatRupiah(item.transferAmount),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

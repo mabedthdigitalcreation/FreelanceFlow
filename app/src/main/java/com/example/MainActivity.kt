@@ -158,6 +158,7 @@ fun FreelanceFlowApp(
     var openExpenseSignal by remember { mutableIntStateOf(0) }
     var preselectedExpensePocketId by remember { mutableStateOf<String?>(null) }
     var openTransferSignal by remember { mutableIntStateOf(0) }
+    var openBankWalletSignal by remember { mutableIntStateOf(0) }
 
     val jsonExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -276,6 +277,8 @@ fun FreelanceFlowApp(
                                     onAddFixedBill = viewModel::addFixedBill,
                                     onUpdateFixedBill = viewModel::updateFixedBill,
                                     onDeleteFixedBill = viewModel::deleteFixedBill,
+                                    onSavePocketBankRules = viewModel::savePocketBankRules,
+                                    onResetPocketBankRules = viewModel::resetPocketBankRulesToSmartDefaults,
                                     onExportJson = { jsonExportLauncher.launch("FreelanceFlow_backup.json") },
                                     onExportCsv = { csvExportLauncher.launch("FreelanceFlow_transaksi.csv") },
                                     onResetAllData = viewModel::resetAllData,
@@ -298,6 +301,10 @@ fun FreelanceFlowApp(
                                             },
                                             onNavigateToInputIncome = { currentTab = MainTab.INPUT_INCOME },
                                             onNavigateToPockets = { currentTab = MainTab.POCKETS },
+                                            onOpenBankWallet = {
+                                                currentTab = MainTab.POCKETS
+                                                openBankWalletSignal += 1
+                                            },
                                             onNavigateToHistory = { currentTab = MainTab.HISTORY },
                                             onQuickExpense = { pocketId ->
                                                 preselectedExpensePocketId = pocketId
@@ -325,6 +332,7 @@ fun FreelanceFlowApp(
                                             openExpenseSignal = openExpenseSignal,
                                             preselectedExpensePocketId = preselectedExpensePocketId,
                                             openTransferSignal = openTransferSignal,
+                                            openBankWalletSignal = openBankWalletSignal,
                                             onRecordExpense = viewModel::recordExpense,
                                             onRecordTransfer = viewModel::recordTransfer,
                                             onOpenSettingsForAddPocket = {
@@ -334,6 +342,10 @@ fun FreelanceFlowApp(
                                             onAddFixedBill = viewModel::addFixedBill,
                                             onUpdateFixedBill = viewModel::updateFixedBill,
                                             onDeleteFixedBill = viewModel::deleteFixedBill,
+                                            onUpdateBankAccount = viewModel::updateBankAccount,
+                                            onResetBankRates = viewModel::resetBankRatesToDefaults,
+                                            onSavePocketBankRules = viewModel::savePocketBankRules,
+                                            onResetPocketBankRules = viewModel::resetPocketBankRulesToSmartDefaults,
                                             modifier = constrainedModifier
                                         )
 

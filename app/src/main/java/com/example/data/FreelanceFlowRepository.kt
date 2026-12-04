@@ -20,6 +20,8 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
     val transactions: Flow<List<TransactionWithAllocations>> = dao.observeTransactionsWithAllocations()
     val allocationCount: Flow<Int> = dao.observeAllocationCount()
     val settings: Flow<AppSettingsEntity> = dao.observeSettings().map { it ?: AppSettingsEntity() }
+    val bankAccounts: Flow<List<BankAccountEntity>> = dao.observeBankAccounts()
+    val pocketBankRules: Flow<List<PocketBankRuleEntity>> = dao.observePocketBankRules()
 
     suspend fun ensureInitialized() {
         val existingSettings = dao.getSettingsSnapshot()
@@ -33,6 +35,10 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
                 val cleanPockets = createDefaultPockets(withInitialBalances = false)
                 dao.replaceAllData(cleanPockets, emptyList(), emptyList())
             }
+        }
+
+        if (dao.countBankAccounts() == 0) {
+            dao.insertBankAccounts(createDefaultBankAccounts())
         }
 
         if (existingSettings == null || !existingSettings.seedInitialized) {
@@ -178,6 +184,37 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         dao.deleteFixedBillPocket(pocketId)
     }
 
+    // --- BANK WALLET SQL MUTATIONS ---
+    suspend fun updateBankAccount(
+        bank: BankAccountEntity,
+        savingsRatePct: Double,
+        depositRatePct: Double,
+        accountHint: String,
+        isActive: Boolean
+    ) {
+        dao.updateBankAccount(
+            bank.copy(
+                savingsRatePct = savingsRatePct.coerceIn(0.0, 25.0),
+                depositRatePct = depositRatePct.coerceIn(0.0, 25.0),
+                accountHint = accountHint.trim().ifEmpty { bank.accountHint },
+                isActive = isActive
+            )
+        )
+    }
+
+    suspend fun resetBankRatesToDefaults() {
+        dao.deleteAllBankAccounts()
+        dao.insertBankAccounts(createDefaultBankAccounts())
+    }
+
+    suspend fun savePocketBankRules(rules: List<PocketBankRuleEntity>) {
+        dao.replaceAllPocketBankRules(rules)
+    }
+
+    suspend fun resetPocketBankRulesToSmartDefaults() {
+        dao.deleteAllPocketBankRules()
+    }
+
     // --- SQL SETTINGS MUTATIONS ---
     suspend fun setThemeMode(mode: ThemeMode) {
         val current = dao.getSettingsSnapshot() ?: AppSettingsEntity(seedInitialized = true)
@@ -216,6 +253,7 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
     suspend fun resetAllDataToCleanState() {
         val defaultEmptyPockets = createDefaultPockets(withInitialBalances = false)
         dao.replaceAllData(defaultEmptyPockets, emptyList(), emptyList())
+        dao.deleteAllPocketBankRules()
         val current = dao.getSettingsSnapshot() ?: AppSettingsEntity()
         dao.upsertSettings(
             current.copy(
@@ -237,6 +275,94 @@ class FreelanceFlowRepository(private val dao: FreelanceFlowDao) {
         val p = dao.getPocketsSnapshot()
         val t = dao.getTransactionsWithAllocationsSnapshot()
         return BudgetingEngine.buildTransactionsCsv(p, t)
+    }
+
+    /**
+     * User's 5 Bank Accounts pre-populated with verified late-2026 Indonesian interest rates (p.a.):
+     * - Superbank: Tabungan/Saku 5,00%, Deposito 7,50%, Celengan 10,00% (JUARA BUNGA TERTINGGI)
+     * - SeaBank: Tabungan cair harian 3,50%, Deposito s.d. 6,00%
+     * - Bank Jago: Kantong Nabung 3,25%, Kantong Terkunci 4,00%, Deposito s.d. 6,50%
+     * - blu by BCA Digital: bluSaving 3,25%, bluDeposit s.d. 5,50% (tanpa penalti)
+     * - BRI BritAma: Tabungan 0,70% (tier Rp1jt–50jt)
+     */
+    private fun createDefaultBankAccounts(): List<BankAccountEntity> {
+        return listOf(
+            BankAccountEntity(
+                id = "superbank",
+                bankName = "Superbank",
+                shortCode = "SUPER",
+                savingsRatePct = 5.00,
+                depositRatePct = 7.50,
+                specialRateNote = "Saku 5,0% • Deposito 7,5% • Celengan 10% p.a.",
+                roleLabel = "Tabungan & Dana Darurat Inti",
+                accountHint = "•••• 5010",
+                primaryColorHex = 0xFF0A3D2E,
+                secondaryColorHex = 0xFF157A4B,
+                accentColorHex = 0xFFC6FF2E,
+                isActive = true,
+                sortOrder = 1
+            ),
+            BankAccountEntity(
+                id = "seabank",
+                bankName = "SeaBank",
+                shortCode = "SEA",
+                savingsRatePct = 3.50,
+                depositRatePct = 6.00,
+                specialRateNote = "Bunga cair harian 3,5% • Gratis transfer 100x/bln",
+                roleLabel = "Dana Darurat Likuid 24/7",
+                accountHint = "•••• 3508",
+                primaryColorHex = 0xFFC2410C,
+                secondaryColorHex = 0xFFF97316,
+                accentColorHex = 0xFFFDE047,
+                isActive = true,
+                sortOrder = 2
+            ),
+            BankAccountEntity(
+                id = "jago",
+                bankName = "Bank Jago",
+                shortCode = "JAGO",
+                savingsRatePct = 3.25,
+                depositRatePct = 5.75,
+                specialRateNote = "Kantong Nabung 3,25% • Kantong Terkunci 4% • Auto-debit",
+                roleLabel = "Tagihan Wajib & Harian",
+                accountHint = "•••• 4092",
+                primaryColorHex = 0xFF2B1B0E,
+                secondaryColorHex = 0xFFB45309,
+                accentColorHex = 0xFFFBBF24,
+                isActive = true,
+                sortOrder = 3
+            ),
+            BankAccountEntity(
+                id = "blu",
+                bankName = "blu by BCA Digital",
+                shortCode = "BLU",
+                savingsRatePct = 3.25,
+                depositRatePct = 5.50,
+                specialRateNote = "bluSaving 3,25% • bluDeposit 5,5% cair tanpa penalti",
+                roleLabel = "Self-Reward & Ekosistem BCA",
+                accountHint = "•••• 7731",
+                primaryColorHex = 0xFF064E63,
+                secondaryColorHex = 0xFF0EA5E9,
+                accentColorHex = 0xFF67E8F9,
+                isActive = true,
+                sortOrder = 4
+            ),
+            BankAccountEntity(
+                id = "bri",
+                bankName = "BRI (BritAma)",
+                shortCode = "BRI",
+                savingsRatePct = 0.70,
+                depositRatePct = 2.50,
+                specialRateNote = "BritAma 0,70% • ATM & BRILink terluas se-Indonesia",
+                roleLabel = "Hub Terima Klien & Tarik Tunai",
+                accountHint = "•••• 1945",
+                primaryColorHex = 0xFF002B5C,
+                secondaryColorHex = 0xFF005AA7,
+                accentColorHex = 0xFFFB923C,
+                isActive = true,
+                sortOrder = 5
+            )
+        )
     }
 
     private fun createDefaultPockets(withInitialBalances: Boolean): List<PocketEntity> {

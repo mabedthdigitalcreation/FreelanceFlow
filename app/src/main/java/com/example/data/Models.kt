@@ -128,15 +128,48 @@ data class AppSettingsEntity(
 }
 
 /**
+ * SQL entity persisting the user's multi-bank wallet cards & verified interest rates (p.a.).
+ */
+@Entity(tableName = "bank_accounts")
+data class BankAccountEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "bank_name") val bankName: String,
+    @ColumnInfo(name = "short_code") val shortCode: String,
+    @ColumnInfo(name = "savings_rate_pct") val savingsRatePct: Double,
+    @ColumnInfo(name = "deposit_rate_pct") val depositRatePct: Double,
+    @ColumnInfo(name = "special_rate_note") val specialRateNote: String,
+    @ColumnInfo(name = "role_label") val roleLabel: String,
+    @ColumnInfo(name = "account_hint") val accountHint: String,
+    @ColumnInfo(name = "primary_color_hex") val primaryColorHex: Long,
+    @ColumnInfo(name = "secondary_color_hex") val secondaryColorHex: Long,
+    @ColumnInfo(name = "accent_color_hex") val accentColorHex: Long,
+    @ColumnInfo(name = "is_active") val isActive: Boolean = true,
+    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0
+)
+
+/**
+ * SQL entity persisting user-customized routing of each pocket into 1 or 2 banks in the Wallet.
+ * When absent for a pocketId, SmartBankAllocationEngine uses its automatic highest-yield rule.
+ */
+@Entity(tableName = "pocket_bank_rules")
+data class PocketBankRuleEntity(
+    @PrimaryKey @ColumnInfo(name = "pocket_id") val pocketId: String,
+    @ColumnInfo(name = "primary_bank_id") val primaryBankId: String,
+    @ColumnInfo(name = "primary_share_pct") val primarySharePct: Int = 100,
+    @ColumnInfo(name = "secondary_bank_id") val secondaryBankId: String? = null
+)
+
+/**
  * Live SQL table row counts displayed in Settings to confirm SQL persistence.
  */
 data class SqlDatabaseStats(
     val pocketCount: Int = 0,
     val transactionCount: Int = 0,
     val allocationCount: Int = 0,
+    val bankCount: Int = 0,
     val settingsCount: Int = 1
 ) {
-    val totalRows: Int get() = pocketCount + transactionCount + allocationCount + settingsCount
+    val totalRows: Int get() = pocketCount + transactionCount + allocationCount + bankCount + settingsCount
 }
 
 data class AllocationRecord(

@@ -5,18 +5,22 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AllocationRecord
 import com.example.data.AppSettingsEntity
+import com.example.data.BankAccountEntity
 import com.example.data.FreelanceFlowRepository
 import com.example.data.PaymentStatus
+import com.example.data.PocketBankRuleEntity
 import com.example.data.PocketEntity
 import com.example.data.PocketType
 import com.example.data.SqlDatabaseStats
 import com.example.data.TransactionType
 import com.example.data.TransactionWithAllocations
 import com.example.domain.AllocationPreviewResult
+import com.example.domain.BankWalletPlan
 import com.example.domain.BudgetingEngine
 import com.example.domain.FixedBillStatus
 import com.example.domain.RunwayHealth
 import com.example.domain.RunwayInfo
+import com.example.domain.SmartBankAllocationEngine
 import com.example.ui.theme.ThemeMode
 import com.example.util.currentYearMonth
 import com.example.util.formatMonthFull
@@ -41,6 +45,9 @@ data class MonthlyBarPoint(
 data class FreelanceFlowUiState(
     val isLoading: Boolean = true,
     val pockets: List<PocketEntity> = emptyList(),
+    val bankAccounts: List<BankAccountEntity> = emptyList(),
+    val pocketBankRules: List<PocketBankRuleEntity> = emptyList(),
+    val bankWalletPlan: BankWalletPlan = BankWalletPlan(),
     val transactions: List<TransactionWithAllocations> = emptyList(),
     val settings: AppSettingsEntity = AppSettingsEntity(),
     val sqlStats: SqlDatabaseStats = SqlDatabaseStats(),
@@ -74,11 +81,17 @@ class FreelanceFlowViewModel(
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     val uiState: StateFlow<FreelanceFlowUiState> = combine(
-        repository.pockets,
-        repository.transactions,
-        repository.settings,
-        repository.allocationCount
-    ) { pockets, transactions, settings, allocCount ->
+        combine(
+            repository.pockets,
+            repository.transactions,
+            repository.settings
+        ) { pockets, transactions, settings -> Triple(pockets, transactions, settings) },
+        combine(
+            repository.allocationCount,
+            repository.bankAccounts,
+            repository.pocketBankRules
+        ) { allocCount, banks, bankRules -> Triple(allocCount, banks, bankRules) }
+    ) { (pockets, transactions, settings), (allocCount, banks, bankRules) ->
         val ym = currentYearMonth()
         val totalBalance = pockets.sumOf { it.balance }
         val incomeThisMonth = transactions
@@ -90,6 +103,7 @@ class FreelanceFlowViewModel(
 
         val fixedStatuses = BudgetingEngine.buildFixedBillStatuses(pockets, transactions, ym)
         val runway = BudgetingEngine.calculateRunway(pockets, transactions)
+        val walletPlan = SmartBankAllocationEngine.computeWalletPlan(pockets, banks, bankRules)
 
         val months6 = lastNYearMonths(6)
         val incomeByMonth = transactions
@@ -119,12 +133,16 @@ class FreelanceFlowViewModel(
         FreelanceFlowUiState(
             isLoading = false,
             pockets = pockets,
+            bankAccounts = banks,
+            pocketBankRules = bankRules,
+            bankWalletPlan = walletPlan,
             transactions = transactions,
             settings = settings,
             sqlStats = SqlDatabaseStats(
                 pocketCount = pockets.size,
                 transactionCount = transactions.size,
                 allocationCount = allocCount,
+                bankCount = banks.size,
                 settingsCount = 1
             ),
             currentMonthKey = ym,
@@ -328,6 +346,46 @@ class FreelanceFlowViewModel(
         viewModelScope.launch {
             repository.deleteFixedBill(pocket.id)
             _events.tryEmit("Tagihan wajib \"${pocket.name}\" dihapus dari SQL.")
+        }
+    }
+
+    fun updateBankAccount(
+        bank: BankAccountEntity,
+        savingsRatePct: Double,
+        depositRatePct: Double,
+        accountHint: String,
+        isActive: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.updateBankAccount(
+                bank = bank,
+                savingsRatePct = savingsRatePct,
+                depositRatePct = depositRatePct,
+                accountHint = accountHint,
+                isActive = isActive
+            )
+            _events.tryEmit("Suku bunga & pengaturan ${bank.bankName} diperbarui di SQL.")
+        }
+    }
+
+    fun resetBankRatesToDefaults() {
+        viewModelScope.launch {
+            repository.resetBankRatesToDefaults()
+            _events.tryEmit("Suku bunga 5 bank dikembalikan ke data riset terbaru.")
+        }
+    }
+
+    fun savePocketBankRules(rules: List<PocketBankRuleEntity>) {
+        viewModelScope.launch {
+            repository.savePocketBankRules(rules)
+            _events.tryEmit("Pengaturan alokasi Dompet Bank tersimpan di SQL!")
+        }
+    }
+
+    fun resetPocketBankRulesToSmartDefaults() {
+        viewModelScope.launch {
+            repository.resetPocketBankRulesToSmartDefaults()
+            _events.tryEmit("Alokasi Dompet Bank dikembalikan ke rekomendasi cerdas otomatis.")
         }
     }
 

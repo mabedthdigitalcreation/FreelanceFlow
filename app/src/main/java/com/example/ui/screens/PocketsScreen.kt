@@ -53,25 +53,34 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.BankAccountEntity
+import com.example.data.PocketBankRuleEntity
 import com.example.data.PocketEntity
 import com.example.data.PocketType
 import com.example.domain.FixedBillStatus
 import com.example.ui.FreelanceFlowUiState
+import com.example.ui.components.BankWalletContent
 import com.example.ui.components.BarSegment
 import com.example.ui.components.CircularRingBadge
 import com.example.ui.components.FintechCard
 import com.example.ui.components.PocketIconBadge
 import com.example.ui.components.RupiahAmountField
 import com.example.ui.components.SectionHeader
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -96,18 +105,26 @@ fun PocketsScreen(
     openExpenseSignal: Int,
     preselectedExpensePocketId: String?,
     openTransferSignal: Int,
+    openBankWalletSignal: Int,
     onRecordExpense: (String, String, Long, Long, String) -> Unit,
     onRecordTransfer: (PocketEntity, PocketEntity, Long, String) -> Unit,
     onOpenSettingsForAddPocket: () -> Unit,
     onAddFixedBill: (String, Long, String, Long) -> Unit,
     onUpdateFixedBill: (PocketEntity, String, Long, String, Long) -> Unit,
     onDeleteFixedBill: (PocketEntity) -> Unit,
+    onUpdateBankAccount: (BankAccountEntity, Double, Double, String, Boolean) -> Unit,
+    onResetBankRates: () -> Unit,
+    onSavePocketBankRules: (List<PocketBankRuleEntity>) -> Unit,
+    onResetPocketBankRules: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hideBalance = state.hideBalance
     val fixedBillMap = state.fixedBillStatuses.associateBy { it.pocket.id }
     val fixedPockets = state.pockets.filter { it.pocketType() == PocketType.FIXED_BILL }
     val percentagePockets = state.pockets.filter { it.pocketType() != PocketType.FIXED_BILL }
+
+    var showBankWallet by rememberSaveable { mutableStateOf(false) }
+    var openBankAllocationSettingsSignal by remember { mutableIntStateOf(0) }
 
     var expenseSheetPocketId by remember { mutableStateOf<String?>(null) }
     var showExpenseSheet by remember { mutableStateOf(false) }
@@ -121,6 +138,7 @@ fun PocketsScreen(
 
     LaunchedEffect(openExpenseSignal) {
         if (openExpenseSignal > 0 && state.pockets.isNotEmpty()) {
+            showBankWallet = false
             expenseSheetPocketId = preselectedExpensePocketId
                 ?: state.pockets.firstOrNull { it.id == "daily" }?.id
                 ?: state.pockets.first().id
@@ -130,8 +148,15 @@ fun PocketsScreen(
 
     LaunchedEffect(openTransferSignal) {
         if (openTransferSignal > 0 && state.pockets.size >= 2) {
+            showBankWallet = false
             transferFromPocketId = state.pockets.firstOrNull { it.balance > 0L }?.id ?: state.pockets.first().id
             showTransferSheet = true
+        }
+    }
+
+    LaunchedEffect(openBankWalletSignal) {
+        if (openBankWalletSignal > 0) {
+            showBankWallet = true
         }
     }
 
@@ -140,7 +165,7 @@ fun PocketsScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Header + Portfolio Stacked Balance Bar
+        // Header + 3D Mode Switcher (Kantong Dana vs Dompet 5 Bank)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
@@ -150,7 +175,7 @@ fun PocketsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Kantong Dana",
+                            text = if (showBankWallet) "Dompet Bank" else "Kantong Dana",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
@@ -158,7 +183,11 @@ fun PocketsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${state.pockets.size} kantong aktif tersimpan di SQL",
+                            text = if (showBankWallet) {
+                                "${state.bankAccounts.size} kartu bank • Alokasi otomatis bunga tertinggi"
+                            } else {
+                                "${state.pockets.size} kantong aktif tersimpan di SQL"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -166,20 +195,123 @@ fun PocketsScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = onOpenSettingsForAddPocket,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("add_custom_pocket_shortcut")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Baru", maxLines = 1)
+                    if (!showBankWallet) {
+                        FilledTonalButton(
+                            onClick = onOpenSettingsForAddPocket,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("add_custom_pocket_shortcut")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Baru", maxLines = 1)
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = { openBankAllocationSettingsSignal += 1 },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("header_bank_allocation_settings_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Alokasi", maxLines = 1)
+                        }
                     }
                 }
+
+                // 3D Segmented Mode Switcher: Kantong Dana | Dompet Bank (5)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val pocketsSelected = !showBankWallet
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (pocketsSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { showBankWallet = false }
+                                .testTag("pockets_mode_tab")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = if (pocketsSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Kantong (${state.pockets.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (pocketsSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        val walletSelected = showBankWallet
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (walletSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { showBankWallet = true }
+                                .testTag("bank_wallet_mode_tab")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CreditCard,
+                                    contentDescription = null,
+                                    tint = if (walletSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Dompet Bank (${state.bankAccounts.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (walletSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!showBankWallet) {
 
                 // 3D Portfolio Balance Overview Card
                 FintechCard(
@@ -276,9 +408,25 @@ fun PocketsScreen(
                         }
                     }
                 }
+                }
             }
         }
 
+        if (showBankWallet) {
+            item {
+                BankWalletContent(
+                    pockets = state.pockets,
+                    banks = state.bankAccounts,
+                    plan = state.bankWalletPlan,
+                    hideBalance = hideBalance,
+                    openAllocationSettingsSignal = openBankAllocationSettingsSignal,
+                    onUpdateBankAccount = onUpdateBankAccount,
+                    onResetBankRates = onResetBankRates,
+                    onSavePocketBankRules = onSavePocketBankRules,
+                    onResetPocketBankRules = onResetPocketBankRules
+                )
+            }
+        } else {
         // Stage 1: Fixed Bills (Always visible with Add/Edit/Delete management)
         item {
             SectionHeader(
@@ -376,6 +524,7 @@ fun PocketsScreen(
                     }
                 }
             }
+        }
         }
     }
 

@@ -74,13 +74,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
+import com.example.data.PocketBankRuleEntity
 import com.example.data.PocketEntity
 import com.example.data.PocketType
 import com.example.ui.FreelanceFlowUiState
 import com.example.ui.components.AvailablePocketIcons
+import com.example.ui.components.BankAllocationSettingsSheet
 import com.example.ui.components.BarSegment
 import com.example.ui.components.ConfirmDeleteFixedBillDialog
 import com.example.ui.components.FintechCard
@@ -112,6 +116,8 @@ fun SettingsScreen(
     onAddFixedBill: (String, Long, String, Long) -> Unit,
     onUpdateFixedBill: (PocketEntity, String, Long, String, Long) -> Unit,
     onDeleteFixedBill: (PocketEntity) -> Unit,
+    onSavePocketBankRules: (List<PocketBankRuleEntity>) -> Unit,
+    onResetPocketBankRules: () -> Unit,
     onExportJson: () -> Unit,
     onExportCsv: () -> Unit,
     onResetAllData: () -> Unit,
@@ -149,6 +155,7 @@ fun SettingsScreen(
     var showAddFixedBillDialog by remember { mutableStateOf(false) }
     var editingFixedBill by remember { mutableStateOf<PocketEntity?>(null) }
     var deletingFixedBill by remember { mutableStateOf<PocketEntity?>(null) }
+    var showBankAllocationSheet by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
     val otherStage2Sum = stage2Pockets
@@ -661,6 +668,79 @@ fun SettingsScreen(
                 }
             }
 
+            // Multi-Bank Wallet Allocation Settings Card
+            if (state.bankAccounts.isNotEmpty() && state.pockets.isNotEmpty()) {
+                item {
+                    FintechCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        accentGlow = Emerald500
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountBalance,
+                                        contentDescription = null,
+                                        tint = Emerald500,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Alokasi Dompet 5 Bank",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (state.bankWalletPlan.hasCustomRules) {
+                                                "Aturan kustom aktif di SQL"
+                                            } else {
+                                                "Otomatis ke bunga tertinggi (Superbank)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                StatusPill(
+                                    text = if (state.bankWalletPlan.hasCustomRules) "Kustom" else "Otomatis",
+                                    containerColor = Emerald500.copy(alpha = 0.14f),
+                                    contentColor = Emerald500
+                                )
+                            }
+
+                            FilledTonalButton(
+                                onClick = { showBankAllocationSheet = true },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(vertical = 12.dp, horizontal = 14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_bank_allocation_btn")
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Atur Alokasi Dana ke Bank", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Backup & Reset Data
             item {
                 FintechCard(modifier = Modifier.fillMaxWidth()) {
@@ -764,6 +844,24 @@ fun SettingsScreen(
             onConfirmDelete = {
                 onDeleteFixedBill(bill)
                 deletingFixedBill = null
+            }
+        )
+    }
+
+    if (showBankAllocationSheet && state.pockets.isNotEmpty() && state.bankAccounts.isNotEmpty()) {
+        BankAllocationSettingsSheet(
+            pockets = state.pockets,
+            banks = state.bankAccounts,
+            currentPlan = state.bankWalletPlan,
+            hideBalance = state.hideBalance,
+            onDismiss = { showBankAllocationSheet = false },
+            onSaveRules = { rules ->
+                onSavePocketBankRules(rules)
+                showBankAllocationSheet = false
+            },
+            onResetToSmartDefaults = {
+                onResetPocketBankRules()
+                showBankAllocationSheet = false
             }
         )
     }

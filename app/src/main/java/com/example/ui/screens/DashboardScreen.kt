@@ -78,6 +78,7 @@ import com.example.domain.FixedBillStatus
 import com.example.domain.RunwayHealth
 import com.example.domain.RunwayInfo
 import com.example.ui.FreelanceFlowUiState
+import com.example.ui.components.BankWalletDashboardCard
 import com.example.ui.components.CircularRingBadge
 import com.example.ui.components.FintechCard
 import com.example.ui.components.PocketIconBadge
@@ -109,6 +110,7 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit,
     onNavigateToInputIncome: () -> Unit,
     onNavigateToPockets: () -> Unit,
+    onOpenBankWallet: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onQuickExpense: (String?) -> Unit,
     onQuickTransfer: () -> Unit,
@@ -251,6 +253,17 @@ fun DashboardScreen(
                 runway = state.runwayInfo,
                 hideBalance = hideBalance
             )
+        }
+
+        // 3D Multi-Bank Smart Wallet Preview Card (Superbank, SeaBank, Jago, blu, BRI)
+        if (state.bankWalletPlan.cards.isNotEmpty()) {
+            item {
+                BankWalletDashboardCard(
+                    plan = state.bankWalletPlan,
+                    hideBalance = hideBalance,
+                    onOpenBankWallet = onOpenBankWallet
+                )
+            }
         }
 
         // 3D Fixed Bills Bento Cards (BPJS & Internet)
